@@ -114,9 +114,11 @@ def came_through_adb(request):
 
 def show_on_phone(secret):
     # Loaded here because `pull`, which the keeper runs, needs none of what the pad loads.
-    from macropad import open_pad
+    from macropad import connect_phone, open_pad
+    # This fails if another app holds the port, which would otherwise be handed the secret.
+    phone = connect_phone(PORT)
     # Android hands the link to Chrome alone, and Chrome never sends the part after # to anyone.
-    open_pad(Phone(), f"http://localhost:{PORT}/phone#{secret}", tab="cmf-telemetry")
+    open_pad(phone, f"http://localhost:{PORT}/phone#{secret}", tab="cmf-telemetry")
 
 
 def knows(request, secret):
@@ -252,7 +254,7 @@ def make_app(hub, from_phone=came_through_adb, show=show_on_phone):
 
     @web.middleware
     async def limit_phone(request, handler):
-        # Any app on the phone can use the tunnel, even one without permission to know the location.
+        # Any app on the phone can use the tunnel, even one without permission to know the location, and so can its Wi-Fi.
         request["phone"] = await asyncio.to_thread(from_phone, request)
         if request["phone"] and request.path not in PHONE_MAY:
             raise web.HTTPForbidden()
@@ -294,7 +296,8 @@ def make_app(hub, from_phone=came_through_adb, show=show_on_phone):
         return web.json_response(message)
 
     async def stream(request):
-        # Any app on the phone can ask, and where satellites stand at a known time says where the phone is.
+        # Any app on the phone can ask, and so can anyone on its Wi-Fi, because adb opens the port to both.
+        # Where satellites stand at a known time says where the phone is.
         if request["phone"] and not knows(request, secret):
             raise web.HTTPForbidden()
         socket = web.WebSocketResponse(protocols=("satellites",), heartbeat=10)

@@ -251,6 +251,33 @@ class PhonePage(ServerCase):
         self.assertEqual((await self.client.get("/phone")).status, 200)
 
 
+class SecretLink(unittest.TestCase):
+    def show(self, reverse_error=None):
+        ran = []
+
+        def adb(*args):
+            ran.append(" ".join(args))
+            if "reverse" in args and reverse_error:
+                raise PhoneError(reverse_error)
+            return b""
+        with unittest.mock.patch.dict(os.environ, {"PHONE_SERIAL": "fake"}), \
+                unittest.mock.patch.object(telemetry.Phone, "_run", staticmethod(adb)):
+            try:
+                telemetry.show_on_phone("s3cret")
+            finally:
+                self.ran = ran
+
+    def test_the_tunnel_is_there_before_the_secret_is_sent(self):
+        self.show()
+        self.assertEqual(self.ran[0], "-s fake reverse tcp:8789 tcp:8789")
+        self.assertIn("http://localhost:8789/phone#s3cret", self.ran[1])
+
+    def test_the_secret_stays_here_when_another_app_holds_the_port(self):
+        with self.assertRaisesRegex(PhoneError, "Address already in use"):
+            self.show("cannot bind listener: Address already in use")
+        self.assertNotIn("s3cret", " ".join(self.ran))
+
+
 class TellingThemApart(unittest.TestCase):
     """Which program opened a connection, using a real one."""
 

@@ -103,7 +103,8 @@ def make_server(port, token, actions):
             self.wfile.write(body)
 
         def _allowed(self):
-            # Any app or web page on the phone or the Mac can reach this port, so each request needs the token.
+            # Any app or web page on the phone or the Mac can reach this port, and anyone on the phone's Wi-Fi,
+            # because adb opens its end to the network. So each request needs the token.
             given = self.headers.get("X-Pad-Token", "")
             return hmac.compare_digest(given.encode(), token.encode())
 
