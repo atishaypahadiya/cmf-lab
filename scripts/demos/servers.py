@@ -56,8 +56,7 @@ def live_sky(port):
     loop, sky = asyncio.new_event_loop(), Sky()
 
     async def serve():
-        # Through adb's tunnel the phone looks like any other visitor, and this data is nobody's.
-        await start(telemetry.make_app(sky, from_phone=lambda request: False), port)
+        await start(telemetry.make_app(sky), port)
         for second in range(3600):
             sky.send(second)
             await asyncio.sleep(1)

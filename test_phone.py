@@ -148,9 +148,9 @@ class ParseNotifications(unittest.TestCase):
 BLOCKLIST = {"patterns": ["bank", "pay"], "packages": {"messaging": ["com.whatsapp", "org.telegram"]}}
 
 
-def input_window(name, region, config="0x0"):
+def input_window(name, region, config="0x0", pid=1):
     return (f"      0: name=a1b2c3 {name}, id=1, displayId=0, inputConfig={config}, alpha=1, frame=[0,0][0,0], "
-            f"touchableRegion={region}, ownerPid=1, ownerUid=1\n")
+            f"touchableRegion={region}, ownerPid={pid}, ownerUid=1\n")
 
 
 FULL = "[0,0][1080,2400]"
@@ -166,6 +166,7 @@ class FakePhone(phone.Phone):
         self.app = app
         self.sent = []
         self.overlays = ""
+        self.window_pid = 1
         self.looks = 0
         self.home = "com.nothing.launcher/.Home"
         self.wm_size = "Physical size: 1080x2400\n"
@@ -175,7 +176,7 @@ class FakePhone(phone.Phone):
             self.looks += 1
             return (f"  mCurrentFocus=Window{{b23 u0 {self.window}}}\n"
                     f"  mFocusedApp=ActivityRecord{{279 u0 {self.app} t1}}\n"
-                    + self.overlays + input_window(self.window, FULL))
+                    + self.overlays + input_window(self.window, FULL, pid=self.window_pid) + input_window(self.app, FULL))
         if command.startswith("pm list packages"):
             return "package:com.ubercab.eats\npackage:com.android.settings\npackage:com.whatsapp\n"
         if "category.HOME" in command:
@@ -246,8 +247,8 @@ ACTIONS = {
 
 
 class Guard(TempFolder):
-    def assert_refused(self, device, action):
-        with self.assertRaisesRegex(phone.PhoneError, "Refused"):
+    def assert_refused(self, device, action, message="Refused"):
+        with self.assertRaisesRegex(phone.PhoneError, message):
             action(device)
         self.assertEqual(device.sent, [])
 
@@ -267,6 +268,26 @@ class Guard(TempFolder):
     def test_input_refused_when_popup_covers_blocked_app(self):
         device = FakePhone("PopupWindow:12", self.last_ui, app="com.whatsapp/.Home")
         self.assert_refused(device, ACTIONS["tap"])
+
+    def test_input_allowed_in_a_popup_of_the_app_in_front(self):
+        for name, action in ACTIONS.items():
+            with self.subTest(action=name):
+                device = FakePhone("PopupWindow:12", self.last_ui)
+                action(device)
+                self.assertEqual(len(device.sent), 1)
+
+    def test_input_refused_while_the_notification_shade_is_over_an_allowed_app(self):
+        for name, action in ACTIONS.items():
+            with self.subTest(action=name):
+                device = FakePhone("NotificationShade", self.last_ui)
+                device.window_pid = 2
+                self.assert_refused(device, action, "NotificationShade")
+
+    def test_keyboard_refused_while_it_types_into_the_notification_shade(self):
+        device = FakePhone("NotificationShade", self.last_ui)
+        device.window_pid = 2
+        device.overlays = input_window("InputMethod", FULL, pid=3)
+        self.assert_refused(device, ACTIONS["tap"], "NotificationShade")
 
     def test_input_refused_when_foreground_is_unknown(self):
         device = FakePhone("", self.last_ui, app="")

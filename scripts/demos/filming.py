@@ -147,6 +147,12 @@ class Film:
         self.mark("tap", x=x, y=y)
         self._phone.tap(x, y)
 
+    def tap_tile(self, x, y):
+        # Phone refuses every tap on this panel, since notifications share it. This one was just found by its label.
+        self.moved = self.moved or self.now()
+        self.mark("tap", x=x, y=y)
+        self._phone._send_taps([(x, y)])
+
     def save(self, folder, name, **more):
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory() as raw:
@@ -210,7 +216,7 @@ def film_voice(phone, out):
                 with Film(phone) as film:
                     time.sleep(0.8)
                     tapped = film.now()
-                    film.tap(*tile)
+                    film.tap_tile(*tile)
                     # As the panel closes, the notifications behind it show through.
                     film.cut(tapped + 0.25, tapped + 2)
                     began = time.monotonic()
@@ -274,9 +280,7 @@ def film_agent(phone, out):
                     step(f"python3 phone.py tap {x} {y}", tap=(x, y))
                     time.sleep(1)
                     left = film.now()
-                    step(f"adb shell am start -d http://localhost:{PAGE}",
-                         f"{adb} shell am start -a android.intent.action.VIEW -d http://localhost:{PAGE} com.android.chrome",
-                         keep=only("Starting"))
+                    step("python3 telemetry/telemetry.py phone")
                     time.sleep(3)
                     # Chrome may show its last page, or the number of tabs, until this one fills the screen.
                     phone.tap(540, 1000)

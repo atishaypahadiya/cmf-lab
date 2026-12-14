@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Satellites, Wi-Fi and mobile signal from the phone, live, with one-shot location stamps.
 
-Run `install` once, then `serve` and open http://localhost:8789 here and http://localhost:8789/phone on the phone.
-`pull` copies stamps saved on the phone.
+Run `install` once, then `serve` and open http://localhost:8789 here.
+`phone`, in another terminal, opens the phone's own page on it. `pull` copies stamps saved on the phone.
 """
 
 import argparse
 import asyncio
 import contextlib
+import hmac
 import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import psutil
@@ -38,6 +42,7 @@ STAMP_WAIT = 30
 WARM_UP = 5
 TUNNEL_CHECK = 3
 PHONE_MAY = {"/phone", "/stream"}
+PHONE_HEARS = ("constellation", "svid", "signal", "carrier_freq_hz", "cn0_dbhz", "used_in_fix")
 CRAFT = catalog.load()
 NOT_ANSWERING = "The phone app is not answering. Run `telemetry.py install` if it was never installed."
 
@@ -81,9 +86,13 @@ def describe(packet, jitter_ms, craft=CRAFT):
 
 
 def without_location(message):
+    """What the page on the phone draws from, named field by field so that nothing new reaches it by accident."""
     if message["type"] != "packet":
         return message
-    return {"type": "packet", "satellites": message["satellites"],
+    return {"type": "packet",
+            "satellites": [{name: one[name] for name in PHONE_HEARS}
+                           | {"azimuth_deg": None if one["x"] is None else one["azimuth_deg"]}
+                           for one in message["satellites"]],
             "accuracy_m": message["fix"] and message["fix"]["accuracy_m"]}
 
 
@@ -101,6 +110,20 @@ def came_through_adb(request):
         except psutil.Error:
             return True
     return False
+
+
+def show_on_phone(secret):
+    # Loaded here because `pull`, which the keeper runs, needs none of what the pad loads.
+    from macropad import open_pad
+    # Android hands the link to Chrome alone, and Chrome never sends the part after # to anyone.
+    open_pad(Phone(), f"http://localhost:{PORT}/phone#{secret}", tab="cmf-telemetry")
+
+
+def knows(request, secret):
+    # Browsers cannot set headers on a socket, so the secret travels as its second protocol name.
+    offered = [part.strip() for part in request.headers.get("Sec-WebSocket-Protocol", "").split(",")]
+    given = offered[1] if len(offered) == 2 and offered[0] == "satellites" else ""
+    return hmac.compare_digest(given.encode(errors="surrogateescape"), secret.encode())
 
 
 def run_adb(*args):
@@ -224,7 +247,9 @@ async def own_page_only(request, handler):
     return await handler(request)
 
 
-def make_app(hub, from_phone=came_through_adb):
+def make_app(hub, from_phone=came_through_adb, show=show_on_phone):
+    secret = secrets.token_urlsafe(16)
+
     @web.middleware
     async def limit_phone(request, handler):
         # Any app on the phone can use the tunnel, even one without permission to know the location.
@@ -241,6 +266,13 @@ def make_app(hub, from_phone=came_through_adb):
 
     async def phone_page(request):
         return web.FileResponse(HERE / "phone.html", headers={"Cache-Control": "no-store"})
+
+    async def open_on_phone(request):
+        try:
+            await asyncio.to_thread(show, secret)
+        except PhoneError as error:
+            return unavailable(error)
+        return web.json_response({})
 
     async def stamp(request):
         try:
@@ -262,7 +294,10 @@ def make_app(hub, from_phone=came_through_adb):
         return web.json_response(message)
 
     async def stream(request):
-        socket = web.WebSocketResponse(heartbeat=10)
+        # Any app on the phone can ask, and where satellites stand at a known time says where the phone is.
+        if request["phone"] and not knows(request, secret):
+            raise web.HTTPForbidden()
+        socket = web.WebSocketResponse(protocols=("satellites",), heartbeat=10)
         await socket.prepare(request)
 
         async def forward(queue):
@@ -285,7 +320,7 @@ def make_app(hub, from_phone=came_through_adb):
 
     app = web.Application(middlewares=[own_page_only, limit_phone])
     app.add_routes([web.get("/", index), web.get("/phone", phone_page), web.get("/stamp", stamp), web.get("/telemetry", latest),
-                    web.get("/stream", stream)])
+                    web.get("/stream", stream), web.post("/open", open_on_phone)])
     app.on_shutdown.append(close)
     return app
 
@@ -314,13 +349,25 @@ async def serve():
     await runner.cleanup()
 
 
+def open_page():
+    """Ask the running server, because only it knows this run's secret."""
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://localhost:{PORT}/open", method="POST"), timeout=40).close()
+    except urllib.error.HTTPError as error:
+        raise PhoneError(json.load(error)["error"] if error.code == 503 else str(error))
+    except OSError:
+        raise PhoneError("The server is not running. Start it with `telemetry.py`, then run this again.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", nargs="?", default="serve", choices=["serve", "pull", "install"])
+    parser.add_argument("command", nargs="?", default="serve", choices=["serve", "phone", "pull", "install"])
     command = parser.parse_args().command
     try:
         if command == "serve":
             asyncio.run(serve())
+        elif command == "phone":
+            open_page()
         elif command == "pull":
             print(f"{pull(Phone().shell)} new stamps")
         else:

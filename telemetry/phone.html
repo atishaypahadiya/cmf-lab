@@ -79,7 +79,7 @@
       const sender = senders.get(id) ?? { level: 0, due: now + (one.svid * 0.618) % 1 * 2 };
       // The angle is measured from north, the canvas's from east.
       senders.set(id, Object.assign(sender, { aim: strength(one.cn0_dbhz), used: one.used_in_fix,
-        angle: one.x == null ? null : (one.azimuth_deg - 90) * Math.PI / 180 }));
+        angle: one.azimuth_deg == null || one.x === null ? null : (one.azimuth_deg - 90) * Math.PI / 180 }));
     }
     return heard;
   }
@@ -222,12 +222,16 @@
   function connect() {
     clearTimeout(retry);
     if (socket || document.hidden) return;
-    const mine = socket = new WebSocket(`ws://${location.host}/stream`);
+    // The Mac puts a secret in the link when it opens this page, so no other app here can listen in.
+    const secret = location.hash.slice(1);
+    const mine = socket = new WebSocket(`ws://${location.host}/stream`, secret ? ['satellites', secret] : []);
+    let answered = false;
+    mine.onopen = () => { answered = true; };
     mine.onmessage = event => show(JSON.parse(event.data));
     mine.onclose = () => {
       if (socket !== mine) return;
       socket = null;
-      show({ type: 'status', message: 'Mac not connected' });
+      show({ type: 'status', message: answered ? 'Mac not connected' : 'Run telemetry.py phone on the Mac' });
       retry = setTimeout(connect, 2000);
     };
   }
@@ -252,6 +256,14 @@
     } catch {}
   });
   document.addEventListener('fullscreenchange', () => { note(); measure(); });
+
+  // Opening a new link in this tab only changes the part after #, which does not load the page again.
+  addEventListener('hashchange', () => {
+    const old = socket;
+    socket = null;
+    old?.close();
+    connect();
+  });
 
   measure();
   stayAwake();

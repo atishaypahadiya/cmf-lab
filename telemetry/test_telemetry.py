@@ -10,7 +10,7 @@ import unittest.mock
 from pathlib import Path
 
 import psutil
-from aiohttp import WSMsgType, web
+from aiohttp import WSMsgType, WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
 
 import telemetry
@@ -70,8 +70,8 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         self.phone = FakePhone(os.path.join(self.folder.name, "s"))
         await self.phone.start()
         self.hub = telemetry.Hub(self.phone.link, linger=0.05, retry=0.02)
-        self.from_phone = False
-        app = telemetry.make_app(self.hub, from_phone=lambda request: self.from_phone)
+        self.from_phone, self.shown = False, []
+        app = telemetry.make_app(self.hub, from_phone=lambda request: self.from_phone, show=self.shown.append)
         self.client = TestClient(TestServer(app, host="127.0.0.1"))
         await self.client.start_server()
 
@@ -79,6 +79,13 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         await self.phone.stop()
         self.folder.cleanup()
+
+    async def secret(self):
+        """What the Mac puts in the link when it opens the page on the phone."""
+        was, self.from_phone = self.from_phone, False
+        self.assertEqual((await self.client.post("/open")).status, 200)
+        self.from_phone = was
+        return self.shown[-1]
 
     async def until(self, condition):
         async with asyncio.timeout(2):
@@ -153,8 +160,9 @@ class TwoScreens(ServerCase):
 
     async def test_closing_one_leaves_the_other_running(self):
         async with self.client.ws_connect("/stream") as mac:
+            secret = await self.secret()
             self.from_phone = True
-            async with self.client.ws_connect("/stream") as phone:
+            async with self.client.ws_connect("/stream", protocols=("satellites", secret)) as phone:
                 await self.packets(mac)
                 await self.packets(phone)
             await asyncio.sleep(3 * self.hub.linger)
@@ -196,14 +204,47 @@ class PhonePage(ServerCase):
     async def test_nothing_else_is_served_to_the_phone(self):
         for path in ("/", "/stamp", "/telemetry"):
             self.assertEqual((await self.client.get(path)).status, 403, path)
+        self.assertEqual((await self.client.post("/open")).status, 403)
+        self.assertEqual((self.phone.opened, self.shown), (0, []))
+
+    async def test_other_apps_on_the_phone_hear_nothing(self):
+        secret = await self.secret()
+        for offered in ((), ("satellites",), ("satellites", ""), ("satellites", "guess"), ("satellites", "pässword"),
+                        (secret,), ("sonar", secret), ("satellites", secret, "more")):
+            with self.subTest(offered=len(offered)), self.assertRaises(WSServerHandshakeError) as refused:
+                await self.client.ws_connect("/stream", headers={"Sec-WebSocket-Protocol": ", ".join(offered)})
+            self.assertEqual(refused.exception.status, 403)
         self.assertEqual(self.phone.opened, 0)
 
+    async def test_each_run_has_its_own_secret(self):
+        first = await self.secret()
+        self.assertGreaterEqual(len(first), 20)
+        another = telemetry.make_app(self.hub, from_phone=lambda request: False, show=self.shown.append)
+        async with TestClient(TestServer(another, host="127.0.0.1")) as client:
+            await client.post("/open")
+        self.assertNotEqual(self.shown[-1], first)
+
+    async def test_the_secret_is_never_served(self):
+        secret = await self.secret()
+        self.assertNotIn(secret, await (await self.client.get("/phone")).text())
+        self.from_phone = False
+        self.assertNotIn(secret, await (await self.client.post("/open")).text())
+
+    async def test_another_web_page_cannot_open_it(self):
+        self.from_phone = False
+        refused = await self.client.post("/open", headers={"Origin": "http://example.com"})
+        self.assertEqual((refused.status, self.shown), (403, []))
+
     async def test_its_stream_has_the_satellites_but_no_position_or_network(self):
-        async with self.client.ws_connect("/stream") as socket:
+        async with self.client.ws_connect("/stream", protocols=("satellites", await self.secret())) as socket:
             sent = (await self.packets(socket))[0]
+            self.assertEqual(socket.protocol, "satellites")
         self.assertEqual(set(sent), {"type", "satellites", "accuracy_m"})
         self.assertEqual(sent["accuracy_m"], 4.04)
         self.assertEqual(sent["satellites"][0]["svid"], 12)
+        self.assertEqual(sent["satellites"][0]["azimuth_deg"], 90.0)
+        self.assertEqual(set(sent["satellites"][0]),
+                         {"constellation", "svid", "signal", "carrier_freq_hz", "cn0_dbhz", "used_in_fix", "azimuth_deg"})
 
     async def test_the_mac_can_open_the_same_page(self):
         self.from_phone = False

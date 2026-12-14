@@ -268,7 +268,7 @@ async def agent(camera, fps):
     script = [1.3, 2.0, 2.7, 3.7, 4.9, 5.9, 8.1, 10.4, 11.6, 13.0, 14.4]
     answers = [0.35, 0.25, 0.6, 0.3, 0.45, 0.3, 0.45, 0.3, 0.3, 0.5, 1.5]
     timeline = [(0, launch), (4.0, launch), (script[5], taps[0] - 0.05), (script[7], taps[1] - 0.05), (script[8], taps[1] + 1.0),
-                (script[8] + 0.3, opened + 0.05), (18, opened + 6)]
+                (script[8] + 0.3, opened + 0.5), (18, opened + 6)]
 
     def lines(now):
         found = [[["> Install VoiceTracer on my phone, try a recording, then open the receiver page and check it.", False]], []]

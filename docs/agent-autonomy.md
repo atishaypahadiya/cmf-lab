@@ -17,11 +17,13 @@ adb devices
 The phone's `localhost` becomes your Mac's, so nothing has to listen on the network.
 
 ```sh
-adb reverse tcp:8789 tcp:8789
-adb shell am start -a android.intent.action.VIEW -d http://localhost:8789/phone com.android.chrome
+adb reverse tcp:3000 tcp:3000
+adb shell am start -a android.intent.action.VIEW -d http://localhost:3000 com.android.chrome
 ```
 
-Remove it afterwards with `adb reverse --remove tcp:8789`.
+Remove it afterwards with `adb reverse --remove tcp:3000`.
+
+Every app on the phone can open that port too. If the page holds anything private, put a secret in the link's `#fragment` and ask for it on the server, as `telemetry.py phone` does.
 
 ## Look, then touch
 

@@ -176,6 +176,12 @@ def touch_target(dump, x, y):
     return None
 
 
+def owners(dump, wanted):
+    """Processes that own the windows whose name passes, from `dumpsys input`."""
+    windows = re.findall(r"name=(?:[0-9a-f]+ )?(.*?), id=\d+.*?touchableRegion=.*?, ownerPid=(\d+)", dump)
+    return {pid for name, pid in windows if wanted(name)}
+
+
 def parse_launcher_titles(dump):
     """(title, package) for every icon on the home screen and in the app drawer."""
     placed = re.findall(r"targetComponent=ComponentInfo\{([^/}]+)/.*? title=(.+?) isPrivateApp=", dump)
@@ -272,28 +278,34 @@ class Phone:
         if reason:
             raise RestrictedError(f"Refused: {package} is restricted ({reason}).")
 
+    def _look(self):
+        """What is in front, refusing a restricted app or anything lying over it: (dump, window, package)."""
+        # One command for every question: each separate trip to the phone costs more than the tap itself.
+        screen = self.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; dumpsys input | grep touchableRegion")
+        focus = parse_focus(screen)
+        window, package = focus["window"], (focus["app"] or "").partition("/")[0]
+        self._guard(package)
+        # The notification shade takes the focus while Android still calls the app beneath it the focused one.
+        if not window or "/" not in window:
+            theirs = owners(screen, lambda name: name == window)
+            if not theirs or not theirs <= owners(screen, lambda name: name.startswith(f"{package}/")):
+                raise PhoneError(f"Refused: {window or 'an unknown window'} is over {package}. Try `key back` first.")
+        return screen, window, package
+
     def _guard_foreground(self):
         """Refuse if a restricted app is in front; otherwise return the package that is."""
-        if self.force_restricted:
-            return None
-        package = (self.focus()["app"] or "").partition("/")[0]
-        self._guard(package)
-        return package
+        return None if self.force_restricted else self._look()[2]
 
     def _guard_points(self, points):
         if self.force_restricted:
             return
-        # One command for both questions: each separate trip to the phone costs more than the tap itself.
-        screen = self.shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; dumpsys input | grep touchableRegion")
-        focus = parse_focus(screen)
-        foreground = (focus["app"] or "").partition("/")[0]
-        self._guard(foreground)
+        screen, window, foreground = self._look()
         for x, y in points:
             # An overlay can take touches while another app keeps the focus.
             target = touch_target(screen, x, y)
             if target and "/" in target:
                 self._guard(target.partition("/")[0])
-            elif target not in (focus["window"], "InputMethod"):
+            elif target not in (window, "InputMethod"):
                 raise PhoneError(
                     f"Refused: a tap at ({x},{y}) would go to {target or 'an unknown window'}, not {foreground}.")
         if foreground == self.launcher().partition("/")[0]:

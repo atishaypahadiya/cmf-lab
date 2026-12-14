@@ -28,6 +28,7 @@ Every satellite the phone hears, where it is and which spacecraft it is. Press `
 ```sh
 python3 telemetry/telemetry.py install   # build the app and put it on the phone
 python3 telemetry/telemetry.py           # then open http://localhost:8789
+python3 telemetry/telemetry.py phone     # in another terminal, for the phone's own page
 ```
 
 ## VoiceTracer
