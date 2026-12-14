@@ -191,13 +191,16 @@ class Worker(Case):
         self.work({"result": "Fixed it.", "num_turns": 4, "is_error": False})
         flags = " ".join(self.args[3:])
         self.assertIn(self.started[0].name, self.args[2])
-        self.assertIn("test_macropad.py", self.args[2])
         self.assertIn("--max-turns", self.args)
         self.assertIn("--permission-mode dontAsk", flags)
         self.assertIn("--strict-mcp-config", flags)
         self.assertNotIn("bypass", flags)
         self.assertNotIn("dangerously", flags)
         self.assertEqual(self.options["cwd"], autofix.HERE)
+        rules = self.args[self.args.index("--allowedTools") + 1:self.args.index("--disallowedTools")]
+        runner = str(autofix.INCIDENTS / "run-tests")
+        self.assertEqual(rules, ["Read(./**)", "Edit(./**)", f"Bash({runner})", "Bash(git diff)", "Bash(git status --short)"])
+        self.assertIn(runner, self.args[2])
         self.assertEqual(self.options["env"]["CMF_AUTOFIX"], "0")
         self.assertGreater(self.options["timeout"], 0)
 
@@ -216,11 +219,11 @@ class Worker(Case):
     def test_a_commit_would_be_noticed(self):
         self.assertIn("commit", self.work({"result": "Done", "is_error": False}, head=("a", "b"))["fix"]["warning"])
 
-    def test_its_python_is_the_one_that_has_the_tests_tools(self):
-        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+    def test_claude_gets_only_the_environment_it_needs(self):
+        with mock.patch.dict(os.environ, {"SOME_PASSWORD": "x", "ANTHROPIC_API_KEY": "y"}):
             environment = autofix.worker_environment()
-        found = subprocess.run(["sh", "-c", "python3 -m pytest --version"], env=environment, capture_output=True, text=True)
-        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertNotIn("SOME_PASSWORD", environment)
+        self.assertEqual((environment["ANTHROPIC_API_KEY"], environment["HOME"]), ("y", os.environ["HOME"]))
 
     def test_git_itself_refuses_to_commit_or_push(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -237,6 +240,77 @@ class Worker(Case):
             for where in ("origin", f"{folder}/origin"):
                 self.assertNotEqual(git("push", "--no-verify", where, "HEAD", env=locked).returncode, 0)
             self.assertEqual(git("status", "--short", env=locked).returncode, 0)
+
+
+def nested():
+    return subprocess.run(["sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"], capture_output=True).returncode != 0
+
+
+@unittest.skipIf(nested(), "already inside a sandbox, and macOS does not nest them")
+class Sandbox(unittest.TestCase):
+    """What a test that Claude wrote could try. Each runs for real, in a pretend repository."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve() / "home"
+        self.repo = self.home / "repo"
+        (self.repo / "private").mkdir(parents=True)
+        for name in (".pad_token", "private/notes", "../.ssh_key"):
+            (self.repo / name).write_text("s3cret")
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.enterContext(mock.patch.object(autofix, "HERE", self.repo))
+        self.enterContext(mock.patch.object(autofix, "INCIDENTS", self.repo / ".incidents"))
+        self.enterContext(mock.patch.object(autofix.Path, "home", lambda: self.home))
+        autofix.INCIDENTS.mkdir()
+
+    def attempt(self, code):
+        (self.repo / "test_it.py").write_text("import os, pathlib, socket, subprocess, tempfile\ndef test_it():\n    " + code)
+        with tempfile.TemporaryDirectory() as scratch:
+            return subprocess.run([autofix.write_test_runner("test_it.py", scratch)], capture_output=True, text=True)
+
+    def allowed(self, code):
+        done = self.attempt(code)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def refused(self, code):
+        done = self.attempt(code)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertRegex(done.stdout, "not permitted|CalledProcessError")
+
+    def test_ordinary_tests_work(self):
+        self.allowed("pathlib.Path(tempfile.mkdtemp(), 'x').write_text('x'); pathlib.Path('test_it.py').read_text()")
+        self.allowed("s = socket.create_server(('127.0.0.1', 0)); socket.create_connection(s.getsockname())")
+
+    def test_the_repository_cannot_be_written_or_committed_to(self):
+        self.refused("pathlib.Path('planted.py').write_text('x')")
+        self.refused("subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', "
+                     "'--allow-empty', '-m', 'x'], check=True)")
+
+    def test_secrets_cannot_be_read(self):
+        for name in (".pad_token", "private/notes", "../.ssh_key"):
+            with self.subTest(name):
+                self.refused(f"pathlib.Path({name!r}).read_text()")
+
+    def test_nothing_outside_this_mac_can_be_reached(self):
+        self.refused("socket.create_connection(('192.0.2.1', 443), 2)")
+
+    def test_the_phone_and_the_pad_cannot_be_reached(self):
+        for port in (5037, 8787):
+            with self.subTest(port):
+                self.refused(f"socket.create_connection(('127.0.0.1', {port}), 2)")
+
+    def test_nothing_can_be_started_outside_it(self):
+        self.refused("subprocess.run(['launchctl', 'submit', '-l', 'cmf-lab.escape', '--', '/usr/bin/true'], check=True)")
+        self.refused("subprocess.run(['open', '-g', '-b', 'com.apple.TextEdit'], check=True)")
+        self.refused("subprocess.run(['osascript', '-e', 'tell application \"Finder\" to count windows'], check=True)")
+
+    def test_other_programs_cannot_be_stopped(self):
+        self.refused(f"os.kill({os.getpid()}, 0)")
+
+    def test_it_gets_none_of_the_environment(self):
+        with mock.patch.dict(os.environ, {"SOME_API_KEY": "s3cret"}):
+            self.allowed("assert 'SOME_API_KEY' not in os.environ")
 
 
 class Running(unittest.TestCase):
