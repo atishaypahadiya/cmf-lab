@@ -17,14 +17,17 @@
   main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 1px; padding-top: 1px; background: #333; }
   button { border: 0; background: #000; color: inherit; font: inherit; padding: 16px; touch-action: manipulation; }
   button:active { background: #333; }
+  footer { display: flex; overflow-wrap: anywhere; align-items: center; justify-content: space-between; min-height: 72px; padding: 0 20px env(safe-area-inset-bottom); border-top: 1px solid #333; font-size: 16px; }
+  #flag { padding: 20px 0 20px 20px; margin-left: auto; color: #999; font-size: 16px; white-space: nowrap; }
 </style>
 <header><span id="cpu">CPU</span><span id="ram">RAM</span><span id="battery">Battery</span></header>
 <main><!--buttons--></main>
+<footer><span id="said" role="status"></span><button id="flag" hidden>Flag last</button></footer>
 <!--proof.js-->
 <script>
   async function send(method, path, headers) {
-    const reply = await fetch(path, { method, headers, signal: AbortSignal.timeout(5000) });
-    if (!reply.ok) throw Object.assign(new Error(reply.status), { refused: reply.status === 403 });
+    const reply = await fetch(path, { method, headers, signal: AbortSignal.timeout(method === 'POST' ? 20000 : 5000) });
+    if (!reply.ok) throw Object.assign(new Error(reply.status), { refused: reply.status === 403, told: await reply.text() });
     return reply;
   }
 
@@ -53,20 +56,42 @@
     try { await navigator.wakeLock.request('screen'); } catch {}
   }
 
-  document.querySelectorAll('button').forEach(button => {
+  const flag = document.getElementById('flag');
+  let clearing;
+
+  function say(text, canFlag = false) {
+    show('said', text);
+    flag.hidden = !canFlag;
+    clearTimeout(clearing);
+    clearing = setTimeout(say, 15000, '');
+  }
+
+  document.querySelectorAll('main button').forEach(button => {
     const label = button.textContent;
     // click rather than pointerdown: Chrome blocks vibration and full screen until a tap completes.
     button.addEventListener('click', async () => {
       navigator.vibrate?.(20);
       if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+      say('');
       try {
         await ask('POST', `/press/${button.dataset.action}`);
-      } catch {
+        say('', true);
+      } catch ({ told }) {
         navigator.vibrate?.([40, 60, 40]);
         button.textContent = 'Failed';
+        say(told || 'No answer from the Mac');
         setTimeout(() => { button.textContent = label; }, 1500);
       }
     });
+  });
+
+  flag.addEventListener('click', async () => {
+    flag.hidden = true;
+    try {
+      say(await (await ask('POST', '/flag')).text());
+    } catch ({ told }) {
+      say(told || 'No answer from the Mac');
+    }
   });
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });

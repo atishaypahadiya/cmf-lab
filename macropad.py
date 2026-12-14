@@ -10,6 +10,7 @@ import ctypes
 import html
 import json
 import os
+import re
 import secrets
 import shlex
 import signal
@@ -19,65 +20,196 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
 import Quartz
-from AppKit import NSEvent
+from AppKit import NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF
 
+import autofix
 import lab
+import sound
+from autofix import Failed, MissingPermission, Unavailable, run
 from phone import Phone, PhoneError
 
 PORT = 8787
 TOKEN_FILE = Path(__file__).resolve().parent / ".pad_token"
+MUTED_OUTPUT = Path(__file__).resolve().parent / ".muted_output"
 PAGE = Path(__file__).resolve().parent / "macropad.html"
 BROWSER = "com.android.chrome"
 RECONNECT_SECONDS = 5
 CHALLENGE_SECONDS = 5
 
-MEDIA_KEY_EVENT, MEDIA_KEY_SUBTYPE, PLAY_KEY = 14, 8, 16
+SETTLE_SECONDS, OPEN_SECONDS, FLAG_SECONDS = 3, 10, 30
+
+IMAGES = [NSPasteboardTypePNG, NSPasteboardTypeTIFF]
+NOW_PLAYING = Path(__file__).resolve().parent / "now_playing.js"
 LOGIN_FRAMEWORK = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
 
 
-def command(*args):
-    def run():
-        subprocess.run(args, check=True, capture_output=True, timeout=10)
-    return run
+def settle(read, wanted, seconds=None):
+    """The state once it is as wanted, or as it still is when time is up."""
+    deadline = time.monotonic() + (SETTLE_SECONDS if seconds is None else seconds)
+    while not wanted(state := read()) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return state
 
 
-def needs(allowed, ask, action):
-    """Without permission macOS ignores key presses and hands back an empty desktop, with no error for either."""
-    def run():
-        if not allowed():
-            ask()
-            raise PermissionError("Allow Python in System Settings > Privacy & Security, then try again.")
-        action()
-    return run
+def mute_state():
+    return {"muted": {"true": True, "false": False}.get(run("osascript", "-e", "output muted of (get volume settings)"))}
+
+
+def heard():
+    current = sound.output()
+    return {"output": current.name, "muted": sound.muted(current)}
+
+
+def mute_monitor():
+    """Most monitors have no mute control, so send the sound to the Mac's own speakers, muted."""
+    monitor, speakers = sound.output(), sound.speakers()
+    before = heard()
+    if not speakers:
+        raise Unavailable(f"{monitor.name} has no mute control, and this Mac has no speakers to use instead", before=before)
+    was_muted = sound.muted(speakers)
+    # Muted before the sound gets there, or it would be heard out loud for a moment.
+    sound.mute(speakers, True)
+    if not settle(lambda: sound.muted(speakers), bool):
+        raise Failed(f"{speakers.name} did not mute", before=before, after=heard())
+    # On disk, because the pad may restart before the sound goes back.
+    MUTED_OUTPUT.write_text(json.dumps({"uid": monitor.uid, "was_muted": was_muted}))
+    sound.use(speakers)
+    wanted = {"output": speakers.name, "muted": True}
+    after = settle(heard, lambda now: now == wanted)
+    if after != wanted:
+        sound.mute(speakers, was_muted)
+        MUTED_OUTPUT.unlink()
+        raise Failed(f"The sound stayed on {after['output']}", before=before, after=after)
+    return {"before": before, "after": after}
+
+
+def unmute_monitor(note):
+    speakers, monitor, before = sound.output(), sound.find(note["uid"]), heard()
+    if monitor:
+        sound.use(monitor)
+    target = monitor or speakers
+    if settle(sound.output, lambda now: now == target) != target:
+        raise Failed(f"The sound did not go back to {target.name}", before=before, after=heard())
+    sound.mute(speakers, note["was_muted"] and bool(monitor))
+    MUTED_OUTPUT.unlink()
+    after = settle(heard, lambda now: not now["muted"])
+    if after["muted"]:
+        raise Failed(f"{target.name} is still muted", before=before, after=after)
+    return {"before": before, "after": after}
+
+
+def toggle_mute():
+    if MUTED_OUTPUT.exists():
+        if sound.output() == sound.speakers() and heard()["muted"]:
+            return unmute_monitor(json.loads(MUTED_OUTPUT.read_text()))
+        # Someone changed the sound since, so going back would undo their choice.
+        MUTED_OUTPUT.unlink()
+    before = mute_state()
+    if before["muted"] is None:
+        return mute_monitor()
+    wanted = not before["muted"]
+    run("osascript", "-e", f"set volume output muted {str(wanted).lower()}")
+    after = settle(mute_state, lambda now: now["muted"] == wanted)
+    if after["muted"] != wanted:
+        raise Failed("The mute state did not change", before=before, after=after)
+    return {"before": before, "after": after}
+
+
+def now_playing(*command):
+    return json.loads(run("osascript", "-l", "JavaScript", str(NOW_PLAYING), *command))
 
 
 def play_pause():
-    for state in (0xA, 0xB):  # down, then up
-        event = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
-            MEDIA_KEY_EVENT, (0, 0), state << 8, 0, 0, None, MEDIA_KEY_SUBTYPE, PLAY_KEY << 16 | state << 8, -1)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event.CGEvent())
+    before = now_playing()
+    if not before["app"]:
+        raise Unavailable("Nothing is open to play or pause", before=before)
+    now_playing("toggle")
+    after = settle(now_playing, lambda now: now["playing"] != before["playing"])
+    if after["playing"] == before["playing"]:
+        raise Failed(f"{before['app']} did not {'pause' if before['playing'] else 'play'}", before=before, after=after)
+    return {"before": before, "after": after}
 
 
-def lock():
+def clipboard():
+    """Never what is on it: that could be anything."""
+    board = NSPasteboard.generalPasteboard()
+    return {"changes": board.changeCount(), "image": bool(board.availableTypeFromArray_(IMAGES))}
+
+
+def may_record_screen():
+    # macOS remembers the first answer for as long as a program runs, so ask from a new one after a no.
+    return Quartz.CGPreflightScreenCaptureAccess() or subprocess.run(
+        [sys.executable, "-c", "import Quartz, sys; sys.exit(not Quartz.CGPreflightScreenCaptureAccess())"]).returncode == 0
+
+
+def screenshot():
+    before = clipboard()
+    try:
+        run("screencapture", "-c")
+        failure = None
+    except Failed as error:
+        failure = error
+    after = settle(clipboard, lambda now: now["changes"] != before["changes"]) if not failure else clipboard()
+    # Older versions of macOS hand back an empty desktop instead of failing, so ask even if it seemed to work.
+    if not may_record_screen():
+        Quartz.CGRequestScreenCaptureAccess()
+        raise MissingPermission("Screen & System Audio Recording", **(failure.evidence if failure else {}))
+    if failure:
+        raise failure
+    if after["changes"] == before["changes"] or not after["image"]:
+        raise Failed("No picture reached the clipboard", before=before, after=after)
+    return {"before": before, "after": after}
+
+
+def locked():
+    return bool((Quartz.CGSessionCopyCurrentDictionary() or {}).get("CGSSessionScreenIsLocked"))
+
+
+def lock_screen():
     # Private, but it is the only call that locks at once whatever the "require password" delay is set to.
     ctypes.CDLL(LOGIN_FRAMEWORK).SACLockScreenImmediate()
 
 
+def lock():
+    before = {"locked": locked()}
+    lock_screen()
+    after = {"locked": settle(locked, bool)}
+    if not after["locked"]:
+        raise Failed("The Mac did not lock", before=before, after=after)
+    return {"before": before, "after": after}
+
+
+def front():
+    found = re.search(r'bundleID"?="([^"]+)"', run("lsappinfo", "info", "-only", "bundleid", run("lsappinfo", "front")))
+    return found and found[1]
+
+
+def opener(bundle):
+    def open_app():
+        before = {"front": front()}
+        run("open", "-b", bundle)
+        after = {"front": settle(front, lambda now: now == bundle, OPEN_SECONDS if SETTLE_SECONDS else 0)}
+        if after["front"] != bundle:
+            if locked():
+                raise Unavailable("The Mac is locked", before=before, after=after)
+            raise Failed(f"{bundle} did not come to the front", before=before, after=after)
+        return {"before": before, "after": after}
+    return open_app
+
+
 ACTIONS = {
-    "mute": ("Toggle mute", command(
-        "osascript", "-e", "set volume output muted not (output muted of (get volume settings))")),
-    "play": ("Play or pause", needs(
-        Quartz.CGPreflightPostEventAccess, Quartz.CGRequestPostEventAccess, play_pause)),
-    "screenshot": ("Screenshot to clipboard", needs(
-        Quartz.CGPreflightScreenCaptureAccess, Quartz.CGRequestScreenCaptureAccess, command("screencapture", "-c"))),
+    "mute": ("Toggle mute", toggle_mute),
+    "play": ("Play or pause", play_pause),
+    "screenshot": ("Screenshot to clipboard", screenshot),
     "lock": ("Lock Mac", lock),
-    "code": ("VS Code", command("open", "-a", "Visual Studio Code")),
-    "terminal": ("Terminal", command("open", "-a", "Terminal")),
+    "code": ("VS Code", opener("com.microsoft.VSCode")),
+    "terminal": ("Terminal", opener("com.apple.Terminal")),
 }
 
 
@@ -87,7 +219,7 @@ def status():
             "battery": battery and round(battery.percent)}
 
 
-def make_server(port, token, actions):
+def make_server(port, token, actions, report=autofix.report):
     buttons = "".join(f'<button data-action="{name}">{html.escape(label)}</button>'
                       for name, (label, _) in actions.items())
     page = lab.page(PAGE).replace("<!--buttons-->", buttons).encode()
@@ -101,6 +233,39 @@ def make_server(port, token, actions):
                 del challenges[old]
             challenges[challenge] = now + CHALLENGE_SECONDS
         return challenge
+
+    # One at a time, or two quick taps would each see the other's change and call it a failure.
+    acting, log, last = threading.Lock(), deque(maxlen=20), None
+
+    def note(line):
+        log.append(f"{time.strftime('%H:%M:%S')} {line}")
+        print(line, file=sys.stderr, flush=True)
+
+    def tell(name, **what):
+        return report("macropad", name, handler=f"macropad.{actions[name][1].__qualname__}", tests="test_macropad.py",
+                      log=log, secrets=[token], **what)
+
+    def press(name):
+        nonlocal last
+        with acting:
+            last = None
+            try:
+                evidence = actions[name][1]()
+            except Exception as error:
+                note(f"{name} failed: {error}")
+                return 500, tell(name, error=error)
+            note(f"{name} worked")
+            last = (name, evidence, time.monotonic())
+            return 204, ""
+
+    def flag():
+        nonlocal last
+        with acting:
+            if not last or time.monotonic() - last[2] > FLAG_SECONDS:
+                return 410, "Too late to flag that one"
+            (name, evidence, _), last = last, None
+            note(f"{name} flagged")
+            return 200, tell(name, evidence=evidence, flagged=True)
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, code, body=b"", kind="text/plain"):
@@ -136,14 +301,10 @@ def make_server(port, token, actions):
             name = self.path.removeprefix("/press/")
             if not self._allowed():
                 return self._reply(403)
-            if name not in actions:
+            if self.path != "/flag" and name not in actions:
                 return self._reply(404)
-            try:
-                actions[name][1]()
-            except Exception as error:
-                print(f"{name} failed: {error}", file=sys.stderr, flush=True)
-                return self._reply(500)
-            self._reply(204)
+            code, message = flag() if self.path == "/flag" else press(name)
+            self._reply(code, message.encode(), "text/plain; charset=utf-8")
 
         def log_message(self, *_):
             pass

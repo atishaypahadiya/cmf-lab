@@ -10,3 +10,7 @@ screen_inches = 6.67
 
 # Width and height of the phone, for the outline drawn on the map.
 body_mm = [77, 164]
+
+[autofix]
+# When an action fails, let Claude Code try one fix in this folder. It uses your Claude plan, and it never commits.
+enabled = false

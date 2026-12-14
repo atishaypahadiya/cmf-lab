@@ -4,6 +4,8 @@ blocked_apps.json
 .env*
 .phone_serial
 .pad_token
+.incidents/
+.muted_output
 .last_ui.json
 *.sock
 *.log

@@ -16,18 +16,20 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 from aiohttp import WSMsgType, web
 
+import autofix
 import lab
 import macropad
 from phone import PhoneError
 
 
 def volume(change):
-    return macropad.command("osascript", "-e", "set volume output volume "
+    return partial(autofix.run, "osascript", "-e", "set volume output volume "
                             f"((output volume of (get volume settings)) + {change})")
 
 
@@ -37,7 +39,7 @@ ACTIONS = {
     "DOUBLE_WAVE": macropad.ACTIONS["mute"],
     "PUSH": ("Volume down", volume(-8)),
     "PULL": ("Volume up", volume(+8)),
-    "RETREAT": ("Sleep display", macropad.command("pmset", "displaysleepnow")),
+    "RETREAT": ("Sleep display", partial(autofix.run, "pmset", "displaysleepnow")),
 }
 
 
