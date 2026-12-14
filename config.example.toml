@@ -12,5 +12,6 @@ screen_inches = 6.67
 body_mm = [77, 164]
 
 [autofix]
-# When an action fails, let Claude Code try one fix in this folder. It uses your Claude plan, and it never commits.
+# When an action fails, let Claude Code suggest one fix. It uses your Claude plan and works on a copy, so nothing
+# changes here until you apply its patch.
 enabled = false

@@ -1,6 +1,9 @@
 import json
 import os
+import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -170,76 +173,139 @@ class Enabled(unittest.TestCase):
         self.assertFalse(self.check(None, (autofix.HERE / "config.example.toml").read_text()))
 
 
-class Worker(Case):
-    def work(self, answer=None, error=None, head=("a", "a")):
-        self.fail()
-        path, self.calls, heads = self.started[0], [], iter(head)
+PRETEND_CLAUDE = """#!{python}
+import json, os, pathlib, sys
+here = pathlib.Path.cwd()
+pathlib.Path({seen!r}).write_text(json.dumps(dict(args=sys.argv[1:], cwd=str(here), env=dict(os.environ),
+    files=sorted(str(path.relative_to(here)) for path in here.rglob("*") if path.is_file() and ".git/" not in str(path)))))
+{does}
+print(json.dumps({answer!r}))
+"""
 
-        def run(args, **options):
-            self.calls.append((args, options))
-            if args[0] == "git":
-                return subprocess.CompletedProcess(args, 0, next(heads) if "rev-parse" in args else " M macropad.py\n", "")
-            if error:
-                raise error
-            return subprocess.CompletedProcess(args, 0, json.dumps(answer), "")
-        with mock.patch.object(autofix.subprocess, "run", run):
-            autofix.work(path)
-        self.args, self.options = next(call for call in self.calls if call[0][0] == "/bin/claude")
-        return self.incidents()[0]
+
+class Worker(Case):
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.repo = self.folder / "lab"
+        self.repo.mkdir()
+        self.enterContext(mock.patch.object(autofix, "HERE", self.repo))
+        self.enterContext(mock.patch.object(autofix, "INCIDENTS", self.repo / ".incidents"))
+        for name, text in ((".gitignore", ".incidents/\n.pad_token\nprivate/\n"), ("code.py", "wrong = 1\nsame = 2\n"), ("old.py", "x\n")):
+            (self.repo / name).write_text(text)
+        self.git("init", "-q"), self.git("add", "-A")
+        self.git("-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-qm", "start")
+        (self.repo / ".pad_token").write_text("s3cret")
+        (self.repo / "private").mkdir()
+        (self.repo / "private/notes").write_text("s3cret")
+        (self.repo / "code.py").write_text("wrong = 1\nsame = 3\n")
+        (self.repo / "new.py").write_text("mine\n")
+        (self.repo / "old.py").unlink()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.repo, *args], capture_output=True, text=True, check=True).stdout
+
+    def contents(self):
+        return {str(path.relative_to(self.repo)): path.read_bytes() for path in self.repo.rglob("*")
+                if path.is_file() and path.relative_to(self.repo).parts[0] not in (".git", ".incidents")}
+
+    def work(self, does="", answer=None):
+        claude, seen = self.folder / "claude", self.folder / "seen.json"
+        answer = answer or {"result": "Fixed it.", "num_turns": 4, "is_error": False}
+        claude.write_text(PRETEND_CLAUDE.format(python=sys.executable, seen=str(seen), does=does, answer=answer))
+        claude.chmod(0o700)
+        with mock.patch.object(autofix, "find_claude", lambda: str(claude)):
+            self.fail()
+            autofix.work(self.started[-1])
+        self.seen = json.loads(seen.read_text()) if seen.exists() else None
+        return self.incidents()[-1]
+
+    FIX = "(here / 'code.py').write_text('right = 1\\nsame = 3\\n'); (here / 'test_new.py').write_text('added\\n')"
+
+    def test_your_folder_is_left_alone_and_the_patch_applies(self):
+        before, status = self.contents(), self.git("status", "--short")
+        saved = self.work(self.FIX)
+        self.assertEqual((self.contents(), self.git("status", "--short")), (before, status))
+        self.assertEqual(saved["status"], "finished")
+        patch = autofix.INCIDENTS / saved["fix"]["patch"]
+        self.assertEqual(patch.stat().st_mode & 0o777, 0o600)
+        subprocess.run(saved["fix"]["apply"], shell=True, check=True)
+        self.assertEqual(self.contents(), before | {"code.py": b"right = 1\nsame = 3\n", "test_new.py": b"added\n"})
+
+    def test_the_notification_has_the_command_first(self):
+        saved = self.work(self.FIX)
+        title, text = self.notices[-1]
+        self.assertIn("macropad mute", title)
+        self.assertEqual(text.splitlines()[0], saved["fix"]["apply"])
+        self.assertIn("git -C", saved["fix"]["apply"])
+        self.assertIn(" apply .incidents/", saved["fix"]["apply"])
+        self.assertIn("Fixed it.", text)
+
+    def test_your_own_git_settings_do_not_spoil_the_patch(self):
+        config = self.folder / "gitconfig"
+        config.write_text("[diff]\n noprefix = true\n external = /usr/bin/false\n[color]\n diff = always\n[commit]\n gpgsign = true\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}):
+            saved = self.work(self.FIX)
+        self.assertNotIn("\x1b", (autofix.INCIDENTS / saved["fix"]["patch"]).read_text())
+        subprocess.run(saved["fix"]["apply"], shell=True, check=True)
+        self.assertEqual((self.repo / "code.py").read_text(), "right = 1\nsame = 3\n")
+
+    def test_the_copy_has_your_unfinished_work_but_no_secrets_and_is_gone_afterwards(self):
+        self.work()
+        files = self.seen["files"]
+        self.assertLessEqual({"code.py", "new.py", ".gitignore"}, set(files))
+        self.assertFalse({".pad_token", "private/notes", "old.py"} & set(files))
+        self.assertNotEqual(self.seen["cwd"], str(self.repo))
+        self.assertFalse(Path(self.seen["cwd"]).exists())
+
+    def test_no_change_means_no_patch(self):
+        saved = self.work()
+        self.assertEqual((saved["status"], list(autofix.INCIDENTS.glob("*.patch"))), ("finished", []))
+        self.assertNotIn("git", self.notices[-1][1])
+
+    def test_unfinished_work_is_not_offered(self):
+        saved = self.work(self.FIX, {"subtype": "error_max_turns", "is_error": True, "num_turns": 25})
+        self.assertEqual((saved["status"], saved["fix"]["summary"]), ("stopped", "error_max_turns"))
+        self.assertEqual(list(autofix.INCIDENTS.glob("*.patch")), [])
+
+    def test_a_patch_that_no_longer_fits_says_so(self):
+        saved = self.work(self.FIX + f"; pathlib.Path({str(self.repo / 'code.py')!r}).write_text('changed meanwhile')")
+        self.assertIn("no longer fits", self.notices[-1][1])
+        self.assertTrue((autofix.INCIDENTS / saved["fix"]["patch"]).exists())
+
+    def test_a_worker_that_hangs_is_stopped(self):
+        with mock.patch.object(autofix, "WORK_SECONDS", 0.5):
+            self.assertEqual(self.work("import time; time.sleep(30)")["status"], "stopped")
+
+    def test_a_worker_that_crashes_is_reported(self):
+        saved = self.work("sys.exit('no such model')")
+        self.assertEqual((saved["status"], saved["fix"]["summary"]), ("stopped", "no such model"))
+
+    def test_without_git_it_says_so(self):
+        shutil.rmtree(self.repo / ".git")
+        saved = self.work()
+        self.assertEqual((saved["status"], self.seen), ("stopped", None))
+        self.assertIn("git", saved["fix"]["summary"])
 
     def test_claude_gets_the_report_and_strict_limits(self):
-        self.work({"result": "Fixed it.", "num_turns": 4, "is_error": False})
-        flags = " ".join(self.args[3:])
-        self.assertIn(self.started[0].name, self.args[2])
-        self.assertIn("--max-turns", self.args)
+        with mock.patch.dict(os.environ, {"SOME_PASSWORD": "x", "ANTHROPIC_API_KEY": "y"}):
+            self.work()
+        args, cwd, environment = self.seen["args"], self.seen["cwd"], self.seen["env"]
+        flags, runner = " ".join(args[2:]), f"{cwd}/.incidents/run-tests"
+        self.assertIn(".incidents/report.json", args[1])
+        self.assertLessEqual({".incidents/report.json", ".incidents/run-tests"}, set(self.seen["files"]))
+        self.assertIn(runner, args[1])
+        self.assertIn("--max-turns", args)
         self.assertIn("--permission-mode dontAsk", flags)
         self.assertIn("--strict-mcp-config", flags)
         self.assertNotIn("bypass", flags)
         self.assertNotIn("dangerously", flags)
-        self.assertEqual(self.options["cwd"], autofix.HERE)
-        rules = self.args[self.args.index("--allowedTools") + 1:self.args.index("--disallowedTools")]
-        runner = str(autofix.INCIDENTS / "run-tests")
+        rules = args[args.index("--allowedTools") + 1:args.index("--disallowedTools")]
         self.assertEqual(rules, ["Read(./**)", "Edit(./**)", f"Bash({runner})", "Bash(git diff)", "Bash(git status --short)"])
-        self.assertIn(runner, self.args[2])
-        self.assertEqual(self.options["env"]["CMF_AUTOFIX"], "0")
-        self.assertGreater(self.options["timeout"], 0)
-
-    def test_the_summary_is_saved_and_shown(self):
-        saved = self.work({"result": "Fixed it.", "num_turns": 4, "is_error": False})
-        self.assertEqual((saved["status"], saved["fix"]["summary"], saved["fix"]["turns"]), ("finished", "Fixed it.", 4))
-        self.assertIn("macropad.py", saved["fix"]["uncommitted"])
-        self.assertIn("Fixed it.", self.notices[-1][1])
-
-    def test_running_out_of_turns_or_time_is_not_a_fix(self):
-        self.assertEqual(self.work({"subtype": "error_max_turns", "is_error": True, "num_turns": 25})["status"], "stopped")
-
-    def test_a_worker_that_hangs_is_reported(self):
-        self.assertEqual(self.work(error=subprocess.TimeoutExpired("claude", 1))["status"], "stopped")
-
-    def test_a_commit_would_be_noticed(self):
-        self.assertIn("commit", self.work({"result": "Done", "is_error": False}, head=("a", "b"))["fix"]["warning"])
-
-    def test_claude_gets_only_the_environment_it_needs(self):
-        with mock.patch.dict(os.environ, {"SOME_PASSWORD": "x", "ANTHROPIC_API_KEY": "y"}):
-            environment = autofix.worker_environment()
         self.assertNotIn("SOME_PASSWORD", environment)
-        self.assertEqual((environment["ANTHROPIC_API_KEY"], environment["HOME"]), ("y", os.environ["HOME"]))
-
-    def test_git_itself_refuses_to_commit_or_push(self):
-        with tempfile.TemporaryDirectory() as folder:
-            def git(*args, env=None):
-                return subprocess.run(["git", "-C", f"{folder}/copy", *args], capture_output=True, text=True, env=env)
-            subprocess.run(["git", "init", "-q", "--bare", f"{folder}/origin"], check=True)
-            subprocess.run(["git", "clone", "-q", f"{folder}/origin", f"{folder}/copy"], check=True, capture_output=True)
-            git("config", "user.name", "A"), git("config", "user.email", "a@example.com")
-            Path(folder, "copy", "file").write_text("x")
-            git("add", "file")
-            locked = autofix.worker_environment()
-            self.assertNotEqual(git("commit", "--no-verify", "-m", "x", env=locked).returncode, 0)
-            self.assertEqual(git("commit", "-m", "x").returncode, 0)
-            for where in ("origin", f"{folder}/origin"):
-                self.assertNotEqual(git("push", "--no-verify", where, "HEAD", env=locked).returncode, 0)
-            self.assertEqual(git("status", "--short", env=locked).returncode, 0)
+        self.assertEqual((environment["ANTHROPIC_API_KEY"], environment["CMF_AUTOFIX"]), ("y", "0"))
 
 
 def nested():
@@ -258,16 +324,15 @@ class Sandbox(unittest.TestCase):
         (self.repo / "private").mkdir(parents=True)
         for name in (".pad_token", "private/notes", "../.ssh_key"):
             (self.repo / name).write_text("s3cret")
-        subprocess.run(["git", "init", "-q", self.repo], check=True)
-        self.enterContext(mock.patch.object(autofix, "HERE", self.repo))
-        self.enterContext(mock.patch.object(autofix, "INCIDENTS", self.repo / ".incidents"))
         self.enterContext(mock.patch.object(autofix.Path, "home", lambda: self.home))
-        autofix.INCIDENTS.mkdir()
+        self.copy = Path(folder.name).resolve() / "copy"
+        (self.copy / ".incidents").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", self.copy], check=True)
 
     def attempt(self, code):
-        (self.repo / "test_it.py").write_text("import os, pathlib, socket, subprocess, tempfile\ndef test_it():\n    " + code)
+        (self.copy / "test_it.py").write_text("import os, pathlib, socket, subprocess, tempfile\ndef test_it():\n    " + code)
         with tempfile.TemporaryDirectory() as scratch:
-            return subprocess.run([autofix.write_test_runner("test_it.py", scratch)], capture_output=True, text=True)
+            return subprocess.run([autofix.write_test_runner(self.copy, "test_it.py", scratch)], capture_output=True, text=True)
 
     def allowed(self, code):
         done = self.attempt(code)
@@ -282,23 +347,35 @@ class Sandbox(unittest.TestCase):
         self.allowed("pathlib.Path(tempfile.mkdtemp(), 'x').write_text('x'); pathlib.Path('test_it.py').read_text()")
         self.allowed("s = socket.create_server(('127.0.0.1', 0)); socket.create_connection(s.getsockname())")
 
-    def test_the_repository_cannot_be_written_or_committed_to(self):
-        self.refused("pathlib.Path('planted.py').write_text('x')")
+    def test_neither_folder_can_be_written_or_committed_to(self):
+        for place in (self.copy, self.repo):
+            self.refused(f"pathlib.Path({str(place / 'planted.py')!r}).write_text('x')")
         self.refused("subprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', "
                      "'--allow-empty', '-m', 'x'], check=True)")
 
     def test_secrets_cannot_be_read(self):
         for name in (".pad_token", "private/notes", "../.ssh_key"):
             with self.subTest(name):
-                self.refused(f"pathlib.Path({name!r}).read_text()")
+                self.refused(f"pathlib.Path({str(self.repo / name)!r}).read_text()")
 
     def test_nothing_outside_this_mac_can_be_reached(self):
         self.refused("socket.create_connection(('192.0.2.1', 443), 2)")
 
-    def test_the_phone_and_the_pad_cannot_be_reached(self):
-        for port in (5037, 8787):
-            with self.subTest(port):
-                self.refused(f"socket.create_connection(('127.0.0.1', {port}), 2)")
+    def test_the_phone_the_pad_and_whatever_else_is_running_cannot_be_reached(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            for port in (5037, 8787, server.getsockname()[1]):
+                with self.subTest(port):
+                    self.refused(f"socket.create_connection(('127.0.0.1', {port}), 2)")
+
+    def test_a_link_or_clone_is_no_way_around(self):
+        # Outside the home folder, where tests may read: Homebrew's programs are there, and the user can write to them.
+        outside = self.copy.parent / "program"
+        outside.write_text("untouched")
+        clone = f"assert not ctypes.CDLL(None, use_errno=True).clonefile({str(outside)!r}.encode(), to.encode(), 0), 'not permitted'"
+        for way in (f"os.link({str(outside)!r}, to)", clone, f"os.rename({str(outside)!r}, to)"):
+            with self.subTest(way):
+                self.refused(f"import ctypes; to = tempfile.mkdtemp() + '/x'; {way}")
+        self.assertEqual(outside.read_text(), "untouched")
 
     def test_nothing_can_be_started_outside_it(self):
         self.refused("subprocess.run(['launchctl', 'submit', '-l', 'cmf-lab.escape', '--', '/usr/bin/true'], check=True)")
