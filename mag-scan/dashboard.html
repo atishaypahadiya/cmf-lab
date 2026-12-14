@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Magnetic scan</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #fff; --quiet: #8c8c8c; --line: #333; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body { background: #000; color: var(--ink); font: 400 14px/1.5 system-ui, sans-serif; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #scene:active { cursor: grabbing; }
+  #top { position: fixed; top: 24px; left: 32px; right: 32px; display: flex; gap: 32px; pointer-events: none;
+         font-family: ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #lock { min-width: 88px; }
+  .quiet { color: var(--quiet); }
+  #note { position: fixed; left: 32px; top: 56px; font-size: 20px; pointer-events: none; }
+  #keys { position: fixed; left: 32px; right: 32px; bottom: 20px; white-space: nowrap; overflow: hidden; color: var(--quiet); }
+  #keys > * + *::before { content: "·"; margin: 0 8px; }
+  button { background: none; border: 0; padding: 4px 0; color: inherit; font: inherit; cursor: pointer; }
+  button:hover { color: var(--ink); }
+  button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+  #tip { position: fixed; display: none; pointer-events: none; background: #000; border: 1px solid var(--line);
+         padding: 4px 8px; white-space: pre; }
+  #eye { position: fixed; right: 32px; bottom: 64px; width: 320px; aspect-ratio: 1760 / 1328; }
+  /* Read from two metres away while turning the phone, so this is large. */
+  #coach { position: fixed; inset: 64px 0 64px; display: flex; flex-direction: column; justify-content: space-between;
+           align-items: center; text-align: center; pointer-events: none; }
+  #coach h1 { font-size: 28px; font-weight: 500; line-height: 1.3; }
+  #coach p { font-size: 18px; }
+  #say { font-size: 28px !important; line-height: 1.3; }
+  #track { width: 420px; height: 3px; margin: 16px auto 12px; background: var(--line); }
+  #fill { height: 100%; width: 0; background: var(--ink); transition: width .2s; }
+  #figures { font-family: ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #hint { position: fixed; left: 32px; bottom: 64px; width: 320px; }
+  #hint canvas { display: block; width: 320px; height: 200px; }
+  #guide { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; justify-content: center;
+           gap: 48px; padding: 48px; }
+  #guide div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; }
+  #guide canvas { display: block; width: 100%; height: min(46vh, 400px); }
+  #guide h2 { font-size: 20px; font-weight: 500; margin: 16px 0 4px; }
+  #guide p { max-width: 40ch; }
+  /* Too narrow for the instructions to fit beside the webcam, so they go above it. */
+  @media (max-width: 1180px), (orientation: portrait) {
+    #coach { bottom: 330px; }
+    #coach h1, #coach > div > p { padding: 0 32px; }
+    #guide { justify-content: flex-start; overflow: auto; gap: 24px; }
+    #guide div { grid-template-columns: 1fr; gap: 24px; }
+    #guide canvas { height: 24vh; }
+    #guide p { max-width: none; }
+  }
+  [hidden] { display: none !important; }
+</style>
+<canvas id="scene" aria-label="Magnetic field in three dimensions. Drag to turn it."></canvas>
+<div id="top">
+  <span id="lock">SEARCHING</span>
+  <span id="peak"></span>
+  <span id="samples"></span>
+  <span id="hz"></span>
+</div>
+<p id="note" role="status"></p>
+<div id="coach" hidden>
+  <div>
+    <h1 id="title"></h1>
+    <p id="how"></p>
+  </div>
+  <div>
+    <p id="say" role="status"></p>
+    <div id="track"><div id="fill"></div></div>
+    <p id="figures"></p>
+    <p class="quiet">Esc cancels</p>
+  </div>
+</div>
+<div id="hint" hidden><canvas></canvas></div>
+<canvas id="eye" aria-label="Webcam"></canvas>
+<div id="keys">
+  <button data-key="z">Z Calibrate</button><button data-key="t">T Quick Tare</button><button data-key="m">M Find Sensor</button><button data-key="l">L Streamlines</button><button data-key="w">W Arrows</button><button data-key="r">R Center</button><span><button data-key="[">[</button> / <button data-key="]">]</button> Brightness</span><button data-key="v">V Camera</button><button data-key="?">? Guide</button><button data-key="c">C Clear</button><button data-key=" ">Space <span id="pause">Pause</span></button>
+</div>
+<section id="guide" hidden>
+  <div>
+    <article><canvas></canvas><h2>How to tumble</h2><p>Press Z. Away from metal, spin the phone around its own centre until every side has had a turn.</p></article>
+    <article><canvas></canvas><h2>How to sweep</h2><p>Tip the Mac's lid forward. Glide in slow rows 1–2 cm above the object, with the screen facing the lens. A second pass a little higher makes the field lines longer.</p></article>
+    <article><canvas></canvas><h2>How to find the sensor</h2><p>Press M. Glide past a fixed magnet, turn the phone a quarter turn, then glide past it again, with the screen facing the lens.</p></article>
+  </div>
+  <p class="quiet">E saves the scan, ↑↓ move the slice, A shows mains wiring, and ? closes this.</p>
+</section>
+<div id="tip"></div>
+<script>
+const $ = id => document.getElementById(id)
+const canvas = $('scene'), pen = canvas.getContext('2d')
+const INK = '#fff', QUIET = '#8c8c8c', LINE = '#333'
+const KEYS = { z: 'calibrate', t: 'tare', c: 'clear', ' ': 'pause', e: 'export', m: 'magnet', '[': 'dimmer', ']': 'brighter', Escape: 'cancel' }
+const LEVELS = { field: [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000], mains: [.2, .5, 1, 2, 5, 10, 20, 50] }
+const NARROW = matchMedia('(max-width: 1180px), (orientation: portrait)')
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches
+const MOST_ARROWS = 4000
+// Phone width and height, tag side and distance between tags, in mm, until the server has sent the real ones.
+let body = [77, 164], tags = [54, 70]
+
+let state = null, mode = 'field', cells = new Map(), clears = null, live = null
+let slice = null, chosenLayer = null, dirty = true, sliceStale = true, sliceMade = 0
+let picture = null, zoomed = false, flow = saved('flow', true), arrows = saved('arrows', false)
+const view = { yaw: .5, pitch: .35, zoom: 1, centre: [0, 0, 450], span: 300 }
+
+function saved(name, usual) { return (localStorage.getItem(name) ?? (usual ? 'on' : 'off')) === 'on' }
+function keep(name, on) { localStorage.setItem(name, on ? 'on' : 'off'); return on }
+
+function connect() {
+  live = new WebSocket(`ws://${location.host}/live`)
+  live.onmessage = ({ data }) => {
+    const next = JSON.parse(data)
+    if (clears !== next.clears) { cells.clear(); clears = next.clears; chosenLayer = picture = null; zoomed = false; sliceStale = true }
+    if ('picture' in next) { picture = next.picture; sliceStale = true }
+    for (const row of next.cells) cells.set(row.slice(0, 3).join(), row)
+    if (next.cells.length) sliceStale = true
+    if (next.cells.length || next.phase !== state?.phase || JSON.stringify(next.pose) !== JSON.stringify(state?.pose)) dirty = true
+    if (state && next.screen !== state.screen) litAt = performance.now()
+    state = next;
+    ({ body, tags } = next)
+    describe()
+  }
+  live.onclose = () => {
+    state = null
+    $('coach').hidden = $('hint').hidden = true
+    $('note').textContent = 'Start mag_scan.py on the Mac'
+    $('lock').textContent = 'SEARCHING'
+    dirty = true
+    setTimeout(connect, 1000)
+  }
+}
+
+let litAt = -Infinity
+const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text }
+const coaching = () => state?.phase === 'tumble' || state?.phase === 'hold'
+
+function describe() {
+  put('lock', state.locked ? 'TAG LOCKED' : 'SEARCHING')
+  $('lock').className = state.locked ? '' : 'quiet'
+  const peak = mode === 'field' ? `peak ${state.peak.toFixed(1)} µT` : `peak ${state.hum_peak.toFixed(2)} µT at ${state.mains} Hz`
+  put('peak', peak + (mode === 'field' || !state.hz ? '' : state.hum === null ? ', move slower' : `, now ${state.hum.toFixed(2)}`))
+  put('samples', `${state.samples.toLocaleString('en')} samples`)
+  put('hz', `${state.hz.toFixed(1)} Hz`)
+  put('pause', state.paused ? 'Resume' : 'Pause')
+  const start = state.calibrated ? 'Press T to start scanning, or Z to calibrate again' : 'Press Z to calibrate'
+  const lit = performance.now() - litAt < 2000 ? `Phone screen ${Math.round(state.screen * 100)}%` : ''
+  put('note', coaching() ? '' : lit || state.trouble || ( state.paused && state.phase === 'scan' ? 'Paused' : state.note + (state.magnet?.progress ? `, ${Math.round(state.magnet.progress * 100)}%` : '')) || (state.phase === 'idle' ? start : ''))
+  $('coach').hidden = !coaching()
+  if (state.phase === 'tumble') {
+    const { tumble } = state
+    put('title', 'Step 1 of 2: Remove phone magnetism (camera not needed)')
+    put('how', 'Walk 1–2 m away from the desk and the Mac. Rotate the phone in place, like a cube, in all directions.')
+    put('say', state.trouble || state.note)
+    const share = tumble?.progress ?? 0
+    $('fill').style.width = `${share * 100}%`
+    const error = tumble?.residual == null ? '' : `, residual ${tumble.residual.toFixed(1)} µT (must be under ${tumble.limit})`
+    put('figures', `${Math.round(share * 100)}%${error}`)
+  } else if (state.phase === 'hold') {
+    const { progress, why, quick } = state.hold
+    put('title', quick ? 'Quick tare' : 'Step 2 of 2: Zero background field (camera needed)')
+    put('how', 'Step back in front of the webcam until TAG LOCKED, then hold still for 2 seconds.')
+    put('say', state.trouble || why)
+    $('fill').style.width = `${progress * 100}%`
+    put('figures', `${(2 * (1 - progress)).toFixed(1)} s left`)
+  }
+  // A picture of the movement, until it is clear that it has been understood.
+  hint = state.phase === 'magnet' ? drawFinding : state.phase === 'scan' && state.samples < 150 ? drawSweep : null
+  $('hint').hidden = !hint
+}
+
+// The webcam
+
+let hint = null, watching = saved('camera', true), camera = null, about = null
+
+function watch() {
+  $('eye').hidden = !watching
+  if (!watching) { camera?.close(); camera = null; return }
+  if (camera) return
+  const socket = camera = new WebSocket(`ws://${location.host}/camera`)
+  socket.binaryType = 'blob'
+  socket.onmessage = async ({ data }) => {
+    if (typeof data === 'string') { about = JSON.parse(data); return }
+    const shown = about, picture = await createImageBitmap(data)
+    if (camera === socket) look(picture, shown)
+    picture.close()
+  }
+  socket.onclose = () => {
+    if (camera !== socket) return
+    camera = null
+    fit($('eye'))
+    setTimeout(watch, 1000)
+  }
+}
+
+// Once a tag crosses this, as a share of the picture's width, the phone is about to leave the view.
+const SAFE = .08
+function look(picture, { tags, cm }) {
+  const [on, width, height] = fit($('eye'))
+  on.globalAlpha = .5
+  on.drawImage(picture, 0, 0, width, height)
+  on.globalAlpha = 1
+  on.font = '12px ui-monospace, Menlo, monospace'
+  const edge = SAFE * width, leaving = tags.flat().some(([x, y]) => x < SAFE || x > 1 - SAFE || y * height < edge || y * height > height - edge)
+  on.setLineDash([4, 5])
+  line(on, point => point, [[edge, edge], [width - edge, edge], [width - edge, height - edge], [edge, height - edge]],
+       leaving ? INK : QUIET, leaving ? 2 : 1, true)
+  on.setLineDash([])
+  if (!tags.length) { write('No tag in view', [8, height - 10], INK, 'left', on); return }
+  for (const tag of tags) line(on, ([x, y]) => [x * width, y * height], tag, INK, 2, true)
+  write(`${cm} cm`, [8, height - 10], INK, 'left', on)
+}
+
+// Points
+
+// Null where mains could not be told, which is not the same as none.
+const strength = row => mode === 'field' ? row[4] : row[8]
+const middle = row => [0, 1, 2].map(n => (row[n] + .5) * state.cell)
+
+/** Where to look: the densely scanned part and the phone, or only the strongest spot. */
+function frame() {
+  if (!picture) return withPhone({ centre: [0, 0, 300], span: 480 })
+  if (zoomed) return { centre: picture.hotspot, span: 130 }
+  const [low, high] = picture.box
+  return withPhone({ centre: low.map((v, n) => (v + high[n]) / 2), span: Math.max(240, Math.hypot(...low.map((v, n) => high[n] - v))) })
+}
+
+function withPhone({ centre, span }) {
+  if (!state.pose) return { centre, span }
+  const away = Math.hypot(...state.pose.place.map((v, n) => v - centre[n]))
+  return { centre, span: Math.min(2.5 * span, Math.max(span, (away + 95) / .6)) }
+}
+
+/** A way of drawing points in mm on a canvas, seen from `yaw` and `pitch` around `centre`. */
+function lookAt({ yaw, pitch, centre, span, x: left, y: top, size }) {
+  const [cx, cy, cz] = centre, sy = Math.sin(yaw), ky = Math.cos(yaw), sp = Math.sin(pitch), kp = Math.cos(pitch)
+  return ([x, y, z]) => {
+    x -= cx; y -= cy; z -= cz
+    const right = x * ky - z * sy, ahead = x * sy + z * ky
+    const up = y * kp - ahead * sp, near = y * sp + ahead * kp
+    const scale = size / (span * 2.6 - near)
+    return [left + right * scale, top - up * scale, near]
+  }
+}
+let project = null
+
+// The slice: an even layer through the cubes, smoothed across small gaps, cut into lines of equal strength.
+
+function makeSlice() {
+  if (!picture || !cells.size) return null
+  const [low, high] = picture.box.map(corner => corner.map(v => Math.round(v / state.cell))), box = { low, high }
+  const extent = box.low.map((v, n) => box.high[n] - v)
+  const axis = extent.indexOf(Math.min(...extent)), [a, b] = [0, 1, 2].filter(n => n !== axis)
+  let peak = null
+  for (const row of cells.values()) if (row.slice(0, 3).every((v, n) => v >= low[n] && v < high[n]) && (!peak || strength(row) > strength(peak))) peak = row
+  if (!peak) return null
+  const layer = Math.max(box.low[axis], Math.min(box.high[axis] - 1, chosenLayer ?? peak[axis]))
+  const wide = extent[a] + 4, tall = extent[b] + 4, sums = new Float64Array(wide * tall), weights = new Float64Array(wide * tall)
+  for (const row of cells.values()) {
+    const off = Math.abs(row[axis] - layer)
+    if (off > 2 || strength(row) === null) continue
+    const column = row[a] - box.low[a] + 2, line = row[b] - box.low[b] + 2
+    if (column < 2 || line < 2 || column >= wide - 2 || line >= tall - 2) continue
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const weight = Math.exp(-(i * i + j * j) / 1.6 - off * off / 2)
+      sums[(line + j) * wide + column + i] += weight * strength(row)
+      weights[(line + j) * wide + column + i] += weight
+    }
+  }
+  const value = (i, j) => weights[j * wide + i] > .5 ? sums[j * wide + i] / weights[j * wide + i] : null
+  const place = (i, j) => {
+    const point = []
+    point[axis] = (layer + .5) * state.cell
+    point[a] = (box.low[a] - 2 + i + .5) * state.cell
+    point[b] = (box.low[b] - 2 + j + .5) * state.cell
+    return point
+  }
+  const lines = LEVELS[mode].map(level => ({ level, pieces: [] }))
+  for (let j = 0; j + 1 < tall; j++) for (let i = 0; i + 1 < wide; i++) {
+    const corners = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]], found = corners.map(([p, q]) => value(p, q))
+    if (found.includes(null)) continue
+    for (const { level, pieces } of lines) {
+      const cuts = []
+      for (let n = 0; n < 4; n++) {
+        const one = found[n], two = found[(n + 1) % 4]
+        if (one < level === two < level) continue
+        const part = (level - one) / (two - one), from = corners[n], to = corners[(n + 1) % 4]
+        cuts.push(place(from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part))
+      }
+      for (let n = 0; n + 1 < cuts.length; n += 2) pieces.push([cuts[n], cuts[n + 1]])
+    }
+  }
+  const edge = [[1.5, 1.5], [wide - 2.5, 1.5], [wide - 2.5, tall - 2.5], [1.5, tall - 2.5]].map(([i, j]) => place(i, j))
+  return { axis, layer, low: box.low[axis], high: box.high[axis] - 1, edge, sides: [extent[a], extent[b]].map(n => n * state.cell),
+           lines: lines.filter(line => line.pieces.length) }
+}
+
+// Drawing
+
+function line(on, see, points, colour = QUIET, width = 1, close = false) {
+  on.beginPath()
+  points.forEach((point, n) => on[n ? 'lineTo' : 'moveTo'](...see(point).slice(0, 2)))
+  if (close) on.closePath()
+  on.strokeStyle = colour
+  on.lineWidth = width
+  on.stroke()
+}
+const stroke = (points, colour, width, close) => line(pen, project, points, colour, width, close)
+
+function write(text, [x, y], colour = QUIET, align = 'left', on = pen) {
+  on.textAlign = align
+  on.lineWidth = 4
+  on.strokeStyle = '#000'
+  on.strokeText(text, x, y)
+  on.fillStyle = colour
+  on.fillText(text, x, y)
+}
+
+function drawSlice() {
+  stroke(slice.edge, LINE, 1, true)
+  const strongest = slice.lines.length - 1
+  slice.lines.forEach(({ pieces }, n) => {
+    pen.beginPath()
+    for (const [from, to] of pieces) {
+      pen.moveTo(...project(from).slice(0, 2))
+      pen.lineTo(...project(to).slice(0, 2))
+    }
+    pen.strokeStyle = n >= strongest - 1 ? INK : QUIET
+    pen.lineWidth = 1
+    pen.stroke()
+  })
+}
+
+function labelSlice() {
+  const taken = []
+  for (const { level, pieces } of [...slice.lines].reverse()) {
+    let end = null
+    for (const piece of pieces) { const at = project(piece[0]); if (!end || at[0] > end[0]) end = at }
+    if (taken.some(([x, y]) => Math.abs(x - end[0]) < 44 && Math.abs(y - end[1]) < 18)) continue
+    taken.push(end)
+    write(`${level}`, [end[0] + 6, end[1] + 4])
+  }
+  slice.edge.slice(0, 2).forEach((from, n) => {
+    const to = slice.edge[n + 1], at = project(from.map((v, k) => (v + to[k]) / 2))
+    const [x, y] = project(view.centre), away = Math.hypot(at[0] - x, at[1] - y) || 1
+    write(`${Math.round(slice.sides[n])} mm`, [at[0] + (at[0] - x) / away * 28, at[1] + (at[1] - y) / away * 20 + 4], QUIET, 'center')
+  })
+}
+
+function drawField() {
+  const floor = LEVELS[mode][0], shown = [...cells.values()].filter(row => strength(row) >= floor)
+  if (!shown.length) return
+  shown.sort((one, two) => strength(two) - strength(one))
+  const peak = strength(shown[0]), range = Math.log(peak / floor) || 1
+  const groups = [[], [], []]
+  for (const row of shown.slice(0, MOST_ARROWS)) {
+    const part = Math.log(strength(row) / floor) / range
+    groups[part > .66 ? 2 : part > .33 ? 1 : 0].push([row, part])
+  }
+  groups.forEach((group, n) => {
+    pen.beginPath()
+    for (const [row, part] of group) {
+      const at = middle(row)
+      if (mode === 'mains') {
+        const [x, y] = project(at), size = 1 + 3 * part
+        pen.moveTo(x + size, y)
+        pen.arc(x, y, size, 0, 7)
+        continue
+      }
+      const way = row.slice(5, 8), size = Math.hypot(...way) || 1, reach = state.cell * (.5 + .9 * part)
+      const [x0, y0] = project(at.map((v, k) => v - way[k] / size * reach / 2))
+      const [x1, y1] = project(at.map((v, k) => v + way[k] / size * reach / 2))
+      const dx = x1 - x0, dy = y1 - y0
+      pen.moveTo(x0, y0); pen.lineTo(x1, y1)
+      pen.moveTo(x1 - dx * .35 - dy * .2, y1 - dy * .35 + dx * .2); pen.lineTo(x1, y1)
+      pen.lineTo(x1 - dx * .35 + dy * .2, y1 - dy * .35 - dx * .2)
+    }
+    pen.strokeStyle = pen.fillStyle = [LINE, QUIET, INK][n]
+    pen.lineWidth = 1
+    if (mode === 'mains') pen.fill(); else pen.stroke()
+  })
+}
+
+/** Lines of the field, brightest where it is strongest, each with one arrowhead for its direction. */
+function drawFlow() {
+  if (!picture) return
+  const shades = Array.from({ length: 12 }, () => [])
+  for (const points of picture.lines) {
+    const at = points.map(project)
+    for (let n = 1; n < points.length; n++) {
+      const part = Math.log(Math.max(points[n][3] / picture.peak, .06) / .06) / Math.log(1 / .06)
+      shades[Math.min(11, Math.floor(part * 12))].push([at[n - 1], at[n]])
+    }
+    // Halfway along, because the strong ends of many lines meet in one place.
+    const half = points.length >> 1, [x0, y0] = at[half - 1], [x1, y1] = at[half], size = Math.hypot(x1 - x0, y1 - y0)
+    if (size < 1) continue
+    const dx = (x1 - x0) / size * 6, dy = (y1 - y0) / size * 6
+    shades[7].push([[x1 - dx - dy * .5, y1 - dy + dx * .5], [x1, y1]], [[x1 - dx + dy * .5, y1 - dy - dx * .5], [x1, y1]])
+  }
+  shades.forEach((pieces, n) => {
+    pen.beginPath()
+    for (const [from, to] of pieces) { pen.moveTo(from[0], from[1]); pen.lineTo(to[0], to[1]) }
+    const grey = Math.round(38 + 217 * n / 11)
+    pen.strokeStyle = `rgb(${grey} ${grey} ${grey})`
+    pen.lineWidth = 1
+    pen.stroke()
+  })
+}
+
+// The last place it was seen stays on the map, dimmed, to show where the camera lost it.
+let cursor = null
+
+function moveCursor() {
+  if (!state.pose) return
+  if (!cursor) cursor = { place: [...state.pose.place], turn: [...state.pose.turn] }
+  // Pictures come thirty times a second, so glide between them.
+  for (const part of ['place', 'turn']) cursor[part].forEach((v, n) => { cursor[part][n] += (state.pose[part][n] - v) * .5 })
+  if (Math.hypot(...cursor.place.map((v, n) => v - state.pose.place[n])) > .2) dirty = true
+}
+
+function drawPhone() {
+  if (!cursor) return
+  const seen = Boolean(state.pose), put = carry(cursor.place, cursor.turn), [x, y] = state.offset
+  solidPhone(pen, project, cursor.place, cursor.turn, { clear: true, ink: seen ? INK : LINE, width: 1 })
+  stroke([[x - 4, y, -4], [x + 4, y, -4]].map(put), seen ? INK : LINE)
+  stroke([[x, y - 4, -4], [x, y + 4, -4]].map(put), seen ? INK : LINE)
+}
+
+function drawWebcam() {
+  const [x, y] = project([0, 0, 0])
+  pen.beginPath(); pen.arc(x, y, 3, 0, 7); pen.fillStyle = QUIET; pen.fill()
+  write('webcam', [x + 8, y + 4])
+}
+
+// Solid models, in mm
+
+const carry = (place, turn) => ([x, y, z = 0]) =>
+  place.map((v, n) => v + turn[3 * n] * x + turn[3 * n + 1] * y + turn[3 * n + 2] * z)
+const rectangle = (w, h, z = 0) => [[-w, h, z], [w, h, z], [w, -h, z], [-w, -h, z]]
+const times = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j]))
+const spin = (axis, angle) => {
+  const s = Math.sin(angle), k = Math.cos(angle)
+  return axis === 'x' ? [1, 0, 0, 0, k, -s, 0, s, k] : axis === 'y' ? [k, 0, s, 0, 1, 0, -s, 0, k] : [k, -s, 0, s, k, 0, 0, 0, 1]
+}
+
+/** The phone as a solid, so that its front and back cannot be confused. The front carries the tags. */
+function solidPhone(on, see, place, turn, { scale = 1, clear = false, ink = INK, width = 1.5 } = {}) {
+  const w = body[0] / 2 * scale, h = body[1] / 2 * scale, d = 4 * scale, put = carry(place, turn)
+  const corner = (x, y, z) => [x * w, y * h, z * d]
+  const sides = [[[-1, 1, 1], [-1, -1, 1], [1, -1, 1], [1, 1, 1]], [[1, 1, -1], [1, -1, -1], [-1, -1, -1], [-1, 1, -1]],
+    [[1, 1, 1], [1, -1, 1], [1, -1, -1], [1, 1, -1]], [[-1, 1, -1], [-1, -1, -1], [-1, -1, 1], [-1, 1, 1]],
+    [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]], [[-1, -1, 1], [-1, -1, -1], [1, -1, -1], [1, -1, 1]]]
+  sides.forEach((side, n) => {
+    const at = side.map(point => see(put(corner(...point))))
+    const area = at.reduce((sum, [x, y], k) => { const [p, q] = at[(k + 1) % 4]; return sum + x * q - p * y }, 0)
+    if (area > 0) return
+    on.beginPath()
+    at.forEach(([x, y], k) => on[k ? 'lineTo' : 'moveTo'](x, y))
+    on.closePath()
+    if (!clear) { on.fillStyle = '#000'; on.fill() }
+    on.strokeStyle = ink
+    on.lineWidth = width
+    on.stroke()
+    if (n === 0) for (const up of [tags[1] / 2, -tags[1] / 2]) {
+      for (const half of [tags[0] / 2, tags[0] / 6]) line(on, see, rectangle(half * scale, half * scale, d).map(([x, y, z]) => put([x, y + up * scale, z])), ink, 1, true)
+    }
+    if (n === 1) line(on, see, circle(9 * scale).map(([x, y]) => put([x - w + 16.5 * scale, y - h + 17 * scale, -d])), ink === INK ? QUIET : ink, 1, true)
+  })
+}
+
+const circle = (radius, parts = 32) => Array.from({ length: parts }, (_, n) =>
+  [radius * Math.cos(n / parts * 2 * Math.PI), radius * Math.sin(n / parts * 2 * Math.PI)])
+
+/** The Mac with its hinge along x at the origin. `open` is the lid's angle from the keyboard. */
+function drawMac(on, see, open) {
+  const lid = ([x, y]) => [x, y * Math.sin(open), y * Math.cos(open)]
+  line(on, see, [[-152, 0, 0], [152, 0, 0], [152, 0, 215], [-152, 0, 215]], QUIET, 1, true)
+  line(on, see, [[-130, 0, 25], [130, 0, 25], [130, 0, 115], [-130, 0, 115]], LINE, 1, true)
+  line(on, see, [[-152, 0], [152, 0], [152, 215], [-152, 215]].map(lid), QUIET, 1, true)
+  const eye = lid([0, 209]), [x, y] = see(eye)
+  on.beginPath()
+  on.arc(x, y, 3, 0, 7)
+  on.fillStyle = INK
+  on.fill()
+  return eye
+}
+
+function fit(target) {
+  const ratio = devicePixelRatio, { clientWidth: width, clientHeight: height } = target, on = target.getContext('2d')
+  if (target.width !== Math.round(width * ratio) || target.height !== Math.round(height * ratio)) {
+    target.width = Math.round(width * ratio); target.height = Math.round(height * ratio)
+  }
+  on.setTransform(ratio, 0, 0, ratio, 0, 0)
+  on.clearRect(0, 0, width, height)
+  on.lineJoin = 'round'
+  on.font = '12px ui-monospace, Menlo, monospace'
+  return [on, width, height]
+}
+
+// Looping lessons. `time` is in seconds.
+
+const ease = part => { const t = Math.max(0, Math.min(1, part)); return t * t * (3 - 2 * t) }
+
+function drawTumble(on, width, height, time) {
+  const see = lookAt({ yaw: .5, pitch: .3, centre: [0, 0, 0], span: 190, x: width / 2, y: height / 2, size: Math.min(width, height) * 2.1 })
+  const step = time / 2.4 % 3, part = ease((step % 1) * 1.15) * 2 * Math.PI, axis = 'yxz'[Math.floor(step)]
+  const ring = circle(104).map(([a, b]) => axis === 'y' ? [a, 0, b] : axis === 'x' ? [0, a, b] : [a, b, 0])
+  line(on, see, ring, LINE, 1, true)
+  solidPhone(on, see, [0, 0, 0], spin(axis, part))
+  // The point that must not move.
+  const [x, y] = see([0, 0, 0])
+  on.beginPath(); on.arc(x, y, 3, 0, 7); on.fillStyle = INK; on.fill()
+}
+
+const ROWS = [300, 345, 390, 435]
+function drawSweep(on, width, height, time) {
+  const see = lookAt({ yaw: -.95, pitch: .42, centre: [0, 50, 230], span: 420, x: width / 2, y: height / 2, size: Math.min(width * .8, height * 1.25) * 1.8 })
+  line(on, see, [[-230, 0, -70], [230, 0, -70], [230, 0, 520], [-230, 0, 520]], LINE, 1, true)
+  const eye = drawMac(on, see, 1.25), path = ROWS.flatMap((z, n) => n % 2 ? [[110, 0, z], [-110, 0, z]] : [[-110, 0, z], [110, 0, z]])
+  const along = (time / 12 % 1) * (path.length - 1), index = Math.min(path.length - 2, Math.floor(along)), part = along - index
+  const at = path[index].map((v, n) => v + (path[index + 1][n] - v) * part)
+  line(on, see, path, LINE)
+  line(on, see, [...path.slice(0, index + 1), at], INK, 1.5)
+  // Screen up, then leaning towards the lens, which brings its top edge down beside the object.
+  const lean = .6, turn = times(spin('x', -Math.PI / 2 - lean), [1, 0, 0, 0, 1, 0, 0, 0, 1])
+  const place = [at[0], 15 + 82 * Math.sin(lean), at[2] + 82 * Math.cos(lean)]
+  on.setLineDash([3, 5]); line(on, see, [eye, place], QUIET); on.setLineDash([])
+  solidPhone(on, see, place, turn)
+}
+
+function drawFinding(on, width, height, time) {
+  const see = lookAt({ yaw: 0, pitch: Math.PI / 2, centre: [0, 0, 0], span: 260, x: width / 2, y: height / 2, size: Math.min(width * .75, height) * 1.95 })
+  const step = time / 2.2 % 4, quarter = step < 1 ? 0 : step < 2 ? ease(step - 1) : 1
+  const along = step < 1 ? ease(step) : step < 2 ? 1 : step < 3 ? 1 - ease(step - 2) : 0
+  const flat = spin('x', -Math.PI / 2), turn = times(spin('y', -quarter * Math.PI / 2), flat)
+  line(on, see, [[-170, 0, 0], [170, 0, 0]], LINE)
+  solidPhone(on, see, [along * 260 - 130, 20, 0], turn, { clear: true })
+  const [x, y] = see([0, 0, 0])
+  on.beginPath(); on.arc(x, y, 5, 0, 7); on.fillStyle = INK; on.fill()
+  write('magnet', [x, y + 22], QUIET, 'center', on)
+}
+
+const LESSONS = [drawTumble, drawSweep, drawFinding]
+
+// Step one: the phone inside a ball of directions
+
+const normal = v => { const size = Math.hypot(...v); return v.map(n => n / size) }
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+// In the order the server counts them: six faces, then eight diagonals.
+const SECTORS = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1],
+  ...[1, -1].flatMap(x => [1, -1].flatMap(y => [1, -1].map(z => [x, y, z])))].map(normal)
+// Where neighbouring directions are equally near. Each corner of this net touches three of them.
+const NET = (() => {
+  const t = Math.sqrt(3) - 1, points = []
+  for (const a of [1, -1]) for (const b of [t, -t]) {
+    for (const [i, j] of [[0, 1], [0, 2], [1, 0], [1, 2], [2, 0], [2, 1]]) { const p = [0, 0, 0]; p[i] = a; p[j] = b; points.push(normal(p)) }
+  }
+  const near = points.map(p => [...points].sort((q, w) => dot(w, p) - dot(q, p)).slice(1, 4)), edges = []
+  points.forEach((p, n) => near[n].forEach(q => { if (n < points.indexOf(q)) edges.push(arc(p, q, 6)) }))
+  return edges
+})()
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+function arc(from, to, parts) {
+  return Array.from({ length: parts + 1 }, (_, n) => normal(from.map((v, k) => v + (to[k] - v) * n / parts)))
+}
+function pad(centre, angle) {
+  const side = normal(cross(centre, Math.abs(centre[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), other = cross(centre, side)
+  return circle(Math.sin(angle), 28).map(([a, b]) => centre.map((v, k) => v * Math.cos(angle) + side[k] * a + other[k] * b))
+}
+
+let shownTurn = null
+function drawStepOne(width, height, time) {
+  const { tumble } = state
+  if (!tumble) { shownTurn = null; return }
+  // Readings come thirty times a second, so glide between them.
+  shownTurn = shownTurn ? shownTurn.map((v, n) => v + (tumble.turn[n] - v) * .4) : tumble.turn
+  const column = n => [shownTurn[n], shownTurn[3 + n], shownTurn[6 + n]]
+  const z = normal(column(2)), x = normal(cross(column(1), z)), y = cross(z, x)
+  const turn = [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]
+  const narrow = NARROW.matches, size = narrow ? Math.min(width * .66, height - 760) : Math.min(width * .5, height - 400)
+  const middle = narrow ? 180 + size / 2 : height / 2 - 16
+  const see = lookAt({ yaw: .42, pitch: .45, centre: [0, 0, 0], span: 1.3, x: width / 2, y: middle, size: size * 1.6 })
+  NET.forEach(edge => line(pen, see, edge, LINE))
+  SECTORS.map((sector, n) => [see(sector)[2], sector, n]).sort((a, b) => a[0] - b[0]).forEach(([, sector, n]) => {
+    const ring = pad(sector, .2)
+    line(pen, see, ring, tumble.covered[n] ? INK : QUIET, 1, true)
+    if (tumble.covered[n]) { pen.fillStyle = INK; pen.fill() }
+  })
+  const ray = () => line(pen, see, [z.map(v => v * .03), z], INK, 1.5), away = see(z)[2] < 0
+  if (away) ray()
+  solidPhone(pen, see, [0, 0, 0], turn, { scale: .0062 })
+  if (!away) ray()
+  const aim = SECTORS[tumble.target], pulse = STILL ? .5 : .5 + .5 * Math.sin(time * 4)
+  if (tumble.even) {
+    if (dot(z, aim) > -.95) {
+      pen.setLineDash([3, 5]); line(pen, see, arc(z, aim, 24), INK); pen.setLineDash([])
+    }
+    line(pen, see, pad(aim, .24 + .1 * pulse), INK, 2, true)
+  }
+  const [tx, ty] = see(z)
+  pen.beginPath(); pen.arc(tx, ty, 5, 0, 7); pen.fillStyle = INK; pen.fill(); pen.lineWidth = 2; pen.strokeStyle = '#000'; pen.stroke()
+
+  const side = narrow ? width / 2 - 90 : width / 2 - size * .5 - 250, top = narrow ? middle + size * .58 : middle - 100
+  if (side < 24) return
+  pen.save()
+  pen.translate(side, top)
+  drawTumble(pen, 180, 170, time)
+  pen.restore()
+  write("ROTATE IN PLACE — DON'T WAVE ARM", [side + 90, top + 192], QUIET, 'center')
+}
+
+// Step two: the phone facing the webcam, inside a ring that fills while it is still
+
+function drawStepTwo(width, height) {
+  const narrow = NARROW.matches, size = narrow ? width * .8 : Math.min(width * .6, height - 360)
+  const see = lookAt({ yaw: -1.85, pitch: .16, centre: [0, 120, 250], span: 420, x: width / 2,
+                       y: narrow ? height / 2 - 110 : height / 2 - 8, size: size * (narrow ? 1.35 : 2.2) })
+  const eye = drawMac(pen, see, 1.85), place = [0, 200, 500]
+  pen.setLineDash([3, 5]); line(pen, see, [eye, place], QUIET); pen.setLineDash([])
+  const half = see(eye.map((v, n) => (v + place[n]) / 2))
+  write('40–60 cm', [half[0], half[1] - 12], INK, 'center')
+  solidPhone(pen, see, place, spin('y', Math.PI))
+  const [x, y] = see(place), edge = see([0, 290, 500]), radius = Math.hypot(edge[0] - x, edge[1] - y) + 12
+  pen.lineWidth = 1; pen.strokeStyle = QUIET
+  pen.beginPath(); pen.arc(x, y, radius, 0, 7); pen.stroke()
+  pen.lineWidth = 4; pen.strokeStyle = INK
+  pen.beginPath(); pen.arc(x, y, radius, -Math.PI / 2, -Math.PI / 2 + state.hold.progress * 2 * Math.PI); pen.stroke()
+}
+
+function draw(now = 0) {
+  requestAnimationFrame(draw)
+  const time = STILL ? 1 : now / 1000
+  if (!$('guide').hidden) {
+    document.querySelectorAll('#guide canvas').forEach((target, n) => LESSONS[n](...fit(target), time))
+    return
+  }
+  if (hint) hint(...fit($('hint').firstChild), time)
+  if (coaching()) {
+    const [, width, height] = fit(canvas)
+    if (state.phase === 'tumble') drawStepOne(width, height, time)
+    else drawStepTwo(width, height)
+    dirty = true
+    return
+  }
+  shownTurn = null
+  if (state && sliceStale && performance.now() - sliceMade > 150) {
+    slice = makeSlice(); sliceStale = false; sliceMade = performance.now(); dirty = true
+  }
+  if (state) {
+    moveCursor()
+    const want = frame()
+    for (const [n, v] of want.centre.entries()) {
+      if (Math.abs(v - view.centre[n]) > .3) { view.centre[n] += (v - view.centre[n]) * .15; dirty = true }
+    }
+    if (Math.abs(want.span - view.span) > .5) { view.span += (want.span - view.span) * .15; dirty = true }
+  }
+  if (!dirty) return
+  dirty = false
+  const [, width, height] = fit(canvas)
+  project = lookAt({ ...view, x: width / 2, y: height / 2 + 16, size: Math.min(width, height) * 2 * view.zoom })
+  if (!state) return
+  if (slice) drawSlice()
+  if (mode === 'mains' || arrows) drawField()
+  if (mode === 'field' && flow) drawFlow()
+  if (slice) labelSlice()
+  drawWebcam()
+  drawPhone()
+}
+
+
+// Hands
+
+function press(key) {
+  if (key in KEYS) { if (live.readyState === 1) live.send(KEYS[key]) }
+  else if (key === 'a') {
+    mode = mode === 'field' ? 'mains' : 'field'
+    sliceStale = dirty = true
+    if (state) describe()
+  } else if (key.startsWith('Arrow') && slice) {
+    const step = key === 'ArrowUp' ? 1 : -1
+    chosenLayer = Math.max(slice.low, Math.min(slice.high, slice.layer + step))
+    sliceStale = true
+  } else if (key === 'l') {
+    flow = keep('flow', !flow)
+    dirty = true
+  } else if (key === 'w') {
+    arrows = keep('arrows', !arrows)
+    dirty = true
+  } else if (key === 'r') {
+    zoomed = !zoomed && Boolean(picture)
+    view.zoom = 1
+    dirty = true
+  } else if (key === 'v') {
+    watching = !watching
+    keep('camera', watching)
+    watch()
+  } else if (key === '?') $('guide').hidden = !$('guide').hidden
+  else return false
+  return true
+}
+
+addEventListener('keydown', event => {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat && !event.key.startsWith('Arrow') && !'[]'.includes(event.key)) return
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+  if (!['ArrowUp', 'ArrowDown', 'Escape'].includes(key) && key.length > 1) return
+  if (key === 'Escape' && !$('guide').hidden) $('guide').hidden = true
+  else if (press(key)) event.preventDefault()
+})
+for (const button of document.querySelectorAll('button')) {
+  button.onclick = () => { press(button.dataset.key); button.blur() }
+}
+let last = null
+canvas.onpointerdown = event => { canvas.setPointerCapture(event.pointerId); last = [event.clientX, event.clientY] }
+canvas.onpointerup = canvas.onpointercancel = () => { last = null }
+canvas.onpointermove = event => {
+  if (last) {
+    view.yaw -= (event.clientX - last[0]) * .008
+    view.pitch = Math.max(-1.55, Math.min(1.55, view.pitch + (event.clientY - last[1]) * .008))
+    last = [event.clientX, event.clientY]
+    dirty = true
+  }
+  tip(event)
+}
+canvas.onpointerleave = () => { $('tip').style.display = 'none' }
+canvas.addEventListener('wheel', event => {
+  event.preventDefault()
+  view.zoom = Math.max(.3, Math.min(8, view.zoom * Math.exp(-event.deltaY * .002)))
+  dirty = true
+}, { passive: false })
+addEventListener('resize', () => { dirty = true })
+
+function tip(event) {
+  let best = null, distance = 14
+  if (state && !last && !coaching()) for (const row of cells.values()) {
+    if (strength(row) < LEVELS[mode][0]) continue
+    const [x, y] = project(middle(row)), off = Math.hypot(x - event.clientX, y - event.clientY)
+    if (off < distance) { best = row; distance = off }
+  }
+  const box = $('tip')
+  box.style.display = best ? 'block' : 'none'
+  if (!best) return
+  box.textContent = mode === 'field' ? `${best[4].toFixed(1)} µT` : `${best[8].toFixed(2)} µT at ${state.mains} Hz`
+  box.style.left = `${Math.min(event.clientX + 16, innerWidth - box.offsetWidth - 8)}px`
+  box.style.top = `${Math.min(event.clientY + 16, innerHeight - box.offsetHeight - 8)}px`
+}
+
+connect()
+watch()
+draw()
+</script>

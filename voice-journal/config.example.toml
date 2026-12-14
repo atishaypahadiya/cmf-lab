@@ -1,0 +1,11 @@
+# Copy to config.toml and edit. Everything here is optional.
+
+# Where entries and recordings are kept.
+root = "~/VoiceJournal"
+
+# The llama-server that tidies transcripts and names entries. Found by itself when it runs on this Mac;
+# without one, entries keep the raw transcript.
+# llama_url = "http://127.0.0.1:8080"
+
+# The largest ggml-*.bin in ~/.cache/whisper.cpp unless you name another.
+# whisper_model = "~/.cache/whisper.cpp/ggml-large-v3-turbo.bin"

@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Sonar</title>
+<style>
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; background: #000; color: #fff; overscroll-behavior: none; }
+  body {
+    display: flex; flex-direction: column;
+    padding-top: env(safe-area-inset-top);
+    font: 400 20px/1.3 system-ui, sans-serif; user-select: none; touch-action: manipulation;
+  }
+  #status { padding: 20px; font-size: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+  canvas { flex: 1; min-height: 0; width: 100%; }
+  #gesture { height: 144px; padding: 0 20px; display: grid; place-content: center; text-align: center; font-size: 32px; }
+  #gesture small { font-size: 16px; }
+  footer { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1px; padding-top: 1px; background: #333; }
+  button { height: 128px; border: 0; background: #000; color: inherit; font: inherit; font-size: 18px; padding: 8px; }
+  button:active { background: #333; }
+  #levels button { height: 72px; color: #888; }
+  #levels button[aria-pressed=true] { color: #fff; font-weight: 600; }
+  #blackout { position: fixed; inset: 0; background: #000; }
+</style>
+<div id="status" role="status">Tap Calibrate to start</div>
+<canvas id="spectrum"></canvas>
+<div id="gesture" aria-live="polite"><span></span><small></small></div>
+<footer id="levels" role="group" aria-label="Sensitivity">
+  <button data-level="low" aria-pressed="true" aria-label="Low sensitivity">Low</button>
+  <button data-level="med" aria-pressed="false" aria-label="Medium sensitivity">Med</button>
+  <button data-level="high" aria-pressed="false" aria-label="High sensitivity">High</button>
+</footer>
+<footer>
+  <button id="calibrate">Calibrate</button>
+  <button id="arm">Arm</button>
+  <button id="black">Blackout</button>
+</footer>
+<div id="blackout" hidden></div>
+<script>
+  const RATE = 48000, SIZE = 4096, HALF = 34, RAMP = 0.05, LOUDNESS = 0.5;
+  const $ = id => document.getElementById(id);
+  const names = { WAVE: 'Wave', DOUBLE_WAVE: 'Double wave', PUSH: 'Push', PULL: 'Pull', RETREAT: 'Walk away' };
+  let audio, tone, gain, analyser, socket, spectrum, starting;
+  let wanted = 19500, playing = 0, armed = false, connected = false, problem = '', level = 'low';
+
+  const say = text => { if ($('status').textContent !== text) $('status').textContent = text; };
+  const send = message => { if (connected) socket.send(JSON.stringify(message)); };
+
+  function describe(calibrating) {
+    if (starting) return;
+    if (problem) return say(problem);
+    if (!connected) return say('Mac not connected');
+    if (!audio) return say('Tap Calibrate to start');
+    const hz = Math.round(wanted).toLocaleString('en-US');
+    say(calibrating ? `Testing ${hz} Hz` : `${hz} Hz, ${armed ? 'armed' : 'dry run'}`);
+  }
+
+  function retune(hz) {
+    wanted = hz;
+    if (!audio || playing === hz) return;
+    // Fade out, change pitch in the silence, fade back in, so there is never a click.
+    playing = 0;
+    const now = audio.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(0, now + RAMP);
+    tone.frequency.setValueAtTime(hz, now + RAMP);
+    gain.gain.linearRampToValueAtTime(LOUDNESS, now + 2 * RAMP);
+    setTimeout(() => { if (wanted === hz) playing = hz; }, 2000 * RAMP);
+  }
+
+  function hush() {
+    if (!audio) return;
+    playing = 0;
+    gain.gain.cancelScheduledValues(audio.currentTime);
+    gain.gain.setValueAtTime(gain.gain.value, audio.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audio.currentTime + RAMP);
+  }
+
+  async function start() {
+    const context = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
+    try {
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+      });
+      const got = mic.getAudioTracks()[0].getSettings();
+      if (got.echoCancellation || got.noiseSuppression || context.sampleRate !== RATE) {
+        throw new Error('This phone will not give unprocessed sound');
+      }
+      await context.resume();
+      analyser = new AnalyserNode(context, { fftSize: SIZE, smoothingTimeConstant: 0 });
+      context.createMediaStreamSource(mic).connect(analyser);
+      gain = new GainNode(context, { gain: 0 });
+      tone = new OscillatorNode(context, { type: 'sine', frequency: wanted });
+      tone.connect(gain).connect(context.destination);
+      tone.start();
+    } catch (error) {
+      context.close();
+      throw error;
+    }
+    spectrum = new Float32Array(analyser.frequencyBinCount);
+    audio = context;
+    retune(wanted);
+    keepAwake();
+    requestAnimationFrame(tick);
+  }
+
+  function tick(now) {
+    requestAnimationFrame(tick);
+    analyser.getFloatFrequencyData(spectrum);
+    const centre = Math.round(wanted / (RATE / SIZE));
+    const slice = spectrum.subarray(centre - HALF, centre + HALF + 1);
+    if (connected && playing && socket.bufferedAmount < 16384) {
+      const frame = new Float64Array(slice.length + 2);
+      frame[0] = playing;
+      frame[1] = now / 1000;
+      slice.forEach((level, i) => { frame[i + 2] = Math.max(level, -200); });
+      socket.send(frame);
+    }
+    if ($('blackout').hidden) draw(slice);
+  }
+
+  function draw(slice) {
+    const canvas = $('spectrum'), scale = devicePixelRatio;
+    const width = Math.round(canvas.clientWidth * scale), height = Math.round(canvas.clientHeight * scale);
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    const pen = canvas.getContext('2d');
+    pen.clearRect(0, 0, width, height);
+    pen.lineWidth = scale;
+    pen.strokeStyle = '#333';
+    pen.beginPath();
+    pen.moveTo(width / 2, 0);
+    pen.lineTo(width / 2, height);
+    pen.stroke();
+    pen.strokeStyle = '#fff';
+    pen.beginPath();
+    slice.forEach((level, i) => {
+      const y = height * Math.min(1, Math.max(0, (-20 - level) / 110));
+      pen.lineTo(width * i / (slice.length - 1), y);
+    });
+    pen.stroke();
+  }
+
+  let clearing;
+  function showGesture(title, detail, stay) {
+    const [big, small] = $('gesture').children;
+    big.textContent = title;
+    small.textContent = detail;
+    clearTimeout(clearing);
+    if (!stay) clearing = setTimeout(() => showGesture('', '', true), 2500);
+  }
+
+  function connect() {
+    socket = new WebSocket(`ws://${location.host}/ws`, ['sonar', location.hash.slice(1)]);
+    socket.onmessage = ({ data }) => {
+      // The Mac starts every connection on Low, so a choice made earlier has to be sent again.
+      if (!connected) {
+        connected = true;
+        if (level !== 'low') send({ type: 'sensitivity', level });
+      }
+      const message = JSON.parse(data);
+      if (message.type === 'state') {
+        armed = message.armed;
+        $('arm').textContent = armed ? 'Back to dry run' : 'Arm';
+        for (const button of $('levels').children) button.ariaPressed = button.dataset.level === message.sensitivity;
+        retune(message.hz);
+        describe(message.calibrating);
+      } else if (message.type === 'calibration') {
+        const used = message.rows.find(row => row.hz === message.hz);
+        if (message.heard) showGesture('Ready', `Tone is ${Math.round(used.snr)} dB above the noise`);
+        else showGesture('Tone not heard', 'Turn up the media volume, then calibrate again', true);
+      } else if (message.type === 'gesture') {
+        showGesture(names[message.name], message.fired ? message.action : message.action ? `${message.action} (dry run)` : 'No action');
+        navigator.vibrate?.(20);
+      }
+    };
+    socket.onclose = () => {
+      connected = false;
+      armed = false;
+      $('arm').textContent = 'Arm';
+      hush();
+      describe();
+      setTimeout(connect, 2000);
+    };
+  }
+
+  async function keepAwake() {
+    try { await navigator.wakeLock.request('screen'); } catch {}
+  }
+
+  function fill() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+
+  $('calibrate').onclick = async () => {
+    if (starting) return;
+    if (!audio) {
+      starting = true;
+      problem = '';
+      say('Allow the microphone');
+      try {
+        await start();
+      } catch (error) {
+        problem = error.name === 'NotAllowedError' ? 'Microphone blocked. Allow it for this page in Chrome.' : error.message;
+      }
+      starting = false;
+      describe();
+      if (problem) return;
+    }
+    fill();
+    showGesture('', '', true);
+    send({ type: 'calibrate' });
+  };
+  $('arm').onclick = () => { fill(); send({ type: 'arm', on: !armed }); };
+  $('levels').onclick = ({ target }) => {
+    if (!target.dataset.level) return;
+    level = target.dataset.level;
+    send({ type: 'sensitivity', level });
+  };
+  $('black').onclick = () => { fill(); $('blackout').hidden = false; };
+
+  let lastTap = 0;
+  $('blackout').onclick = ({ timeStamp }) => {
+    if (timeStamp - lastTap < 400) {
+      $('blackout').hidden = true;
+      lastTap = 0;
+    } else {
+      lastTap = timeStamp;
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !audio) return;
+    audio.resume();
+    keepAwake();
+  });
+  connect();
+</script>
+</html>

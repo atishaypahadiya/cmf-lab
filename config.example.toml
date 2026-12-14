@@ -1,0 +1,12 @@
+# Copy to config.toml and edit. Everything here is optional while a single phone is attached.
+
+[phone]
+# As `adb devices -l` prints it after "model:". Needed only when several phones are attached.
+model = "A015"
+
+# Screen diagonal from the maker's specifications. Mag-scan measures distance by it, and many phones
+# report a wrong density to Android, so set this before you calibrate.
+screen_inches = 6.67
+
+# Width and height of the phone, for the outline drawn on the map.
+body_mm = [77, 164]

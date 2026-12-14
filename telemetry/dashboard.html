@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Telemetry</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #fff; --quiet: #8c8c8c; --line: #333; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #000; color: var(--ink); font: 400 14px/1.5 system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 420px; min-height: 100vh; }
+  #sky { display: flex; flex-direction: column; padding: 32px; gap: 24px; min-width: 0; }
+  aside { border-left: 1px solid var(--line); }
+  aside section { padding: 24px 32px; }
+  aside section + section { border-top: 1px solid var(--line); }
+  h2 { font-size: 16px; font-weight: 500; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; }
+  .quiet, dt { color: var(--quiet); }
+  dl { display: grid; grid-template-columns: 112px 1fr; row-gap: 4px; }
+  dd { margin: 0; font-family: ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  button { background: none; border: 0; padding: 4px 0; color: inherit; font: inherit;
+           text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+  button:disabled { color: var(--quiet); text-decoration: none; cursor: default; }
+  button:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
+  svg { display: block; width: 100%; overflow: visible; }
+  #plot { aspect-ratio: 1; min-height: 320px; max-height: calc(100vh - 290px); }
+  #card { order: 1; min-height: 190px; }
+  #card h2 + p { margin-bottom: 16px; }
+  #card dl { grid-template-columns: 88px 1fr; }
+  [data-id] { cursor: pointer; }
+  .reticle { fill: none; stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
+  /* The card has its own column beside the plot, so opening it moves nothing and covers nothing. */
+  @media (min-aspect-ratio: 1/1) {
+    #sky { display: grid; grid-template: "head head" auto "card plot" 1fr "legend legend" auto "strip strip" auto / 220px minmax(0, 1fr); }
+    #sky .head { grid-area: head; }
+    #card { grid-area: card; }
+    #plot { grid-area: plot; }
+    #legend { grid-area: legend; }
+    #strip { grid-area: strip; }
+  }
+  #plot text { font-size: 9px; }
+  #strip { height: 110px; }
+  .trend { height: 40px; margin: 4px 0 16px; }
+  #legend { display: flex; flex-wrap: wrap; gap: 4px 24px; min-height: 21px; }
+  #legend span { display: inline-flex; align-items: center; gap: 8px; }
+  #legend svg { width: 14px; height: 14px; }
+  svg text { fill: var(--quiet); font-size: 12px; }
+  .hair { stroke: var(--line); fill: none; vector-effect: non-scaling-stroke; }
+  .used { fill: var(--ink); stroke: #000; stroke-width: 2; paint-order: stroke; }
+  .tracked { fill: #000; stroke: var(--ink); stroke-width: 1.5; }
+  .trace { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .hit { fill: transparent; }
+  #tip { position: fixed; display: none; pointer-events: none; background: #000; border: 1px solid var(--line);
+         padding: 4px 8px; white-space: pre; }
+  .private main { grid-template-columns: minmax(0, 1fr); }
+  .private aside { display: none; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+
+<script>
+  // Set before the page draws, so a reload while filming never shows the location.
+  document.documentElement.classList.toggle('private', localStorage.getItem('private') === 'yes');
+</script>
+<main>
+  <div id="sky">
+    <div class="head" style="margin: 0"><h2>Satellites</h2><span class="quiet" id="status" role="status">Connecting</span></div>
+    <div id="card"></div>
+    <svg id="plot" role="img" viewBox="-230 -230 460 460"></svg>
+    <div id="legend" class="quiet"></div>
+    <svg id="strip" role="img" aria-label="Signal strength of each satellite"></svg>
+  </div>
+  <aside>
+    <section>
+      <div class="head"><h2>Location stamp</h2><button id="copy" disabled>Copy stamp</button></div>
+      <dl id="stamp"></dl>
+    </section>
+    <section>
+      <div class="head"><h2>Wi-Fi</h2><span class="quiet">Last 2 minutes</span></div>
+      <dl><dt>Signal</dt><dd id="rssi"></dd></dl>
+      <svg class="trend" id="rssi-trend" role="img" aria-label="Wi-Fi signal over the last two minutes"></svg>
+      <dl><dt>Jitter</dt><dd id="jitter"></dd></dl>
+      <svg class="trend" id="jitter-trend" role="img" aria-label="Wi-Fi jitter over the last two minutes"></svg>
+      <dl id="wifi"></dl>
+    </section>
+    <section>
+      <div class="head"><h2>Mobile signal</h2></div>
+      <dl id="cell"></dl>
+    </section>
+  </aside>
+</main>
+<div id="tip"></div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const svg = (name, attributes = {}, text = '') => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    node.textContent = text;
+    return node;
+  };
+
+  const GLYPHS = {
+    GPS: 'M6 0A6 6 0 1 1 -6 0A6 6 0 1 1 6 0Z',
+    GLONASS: 'M-5 -5H5V5H-5Z',
+    Galileo: 'M0 -6.5L6.5 5H-6.5Z',
+    BeiDou: 'M0 -7L7 0L0 7L-7 0Z',
+    QZSS: 'M0 6.5L6.5 -5H-6.5Z',
+    NavIC: 'M-3.5 -6H3.5L7 0L3.5 6H-3.5L-7 0Z',
+    SBAS: 'M-2.2 -6.5H2.2V-2.2H6.5V2.2H2.2V6.5H-2.2V2.2H-6.5V-2.2H-2.2Z',
+  };
+  const ORDER = Object.keys(GLYPHS);
+  const glyph = name => GLYPHS[name] ?? GLYPHS.GPS;
+
+  const unit = (value, suffix, digits) =>
+    value == null ? '–' : `${digits == null ? value : value.toFixed(digits)} ${suffix}`;
+  const rows = (list, entries) => list.replaceChildren(...entries.flatMap(([name, value]) => {
+    const term = document.createElement('dt'), detail = document.createElement('dd');
+    term.textContent = name;
+    detail.textContent = value ?? '–';
+    return [term, detail];
+  }));
+
+  const tips = new WeakMap();
+  const withTip = (node, text) => { tips.set(node, text); return node; };
+  document.addEventListener('pointermove', event => {
+    const source = tips.get(event.target), tip = $('tip');
+    const text = typeof source === 'function' ? source(event) : source;
+    tip.style.display = text ? 'block' : 'none';
+    if (!text) return;
+    tip.textContent = text;
+    tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(event.clientY + 14, innerHeight - tip.offsetHeight - 8)}px`;
+  });
+
+  const RADIUS = 200;
+  const sky = svg('g'), marks = svg('g'), reticle = svg('g');
+  for (const elevation of [0, 30, 60]) {
+    const r = RADIUS * (90 - elevation) / 90;
+    sky.append(svg('circle', { r, class: 'hair' }));
+    if (elevation) sky.append(svg('text', { x: 4, y: -r - 4 }, `${elevation}°`));
+  }
+  sky.append(svg('path', { d: `M0 ${-RADIUS}V${RADIUS}M${-RADIUS} 0H${RADIUS}`, class: 'hair' }));
+  for (let angle = 0; angle < 360; angle += 30)
+    sky.append(svg('path', { d: `M0 ${-RADIUS}v-6`, transform: `rotate(${angle})`, class: 'hair' }));
+  for (const [x, y, name] of [[0, -212, 'N'], [218, 4, 'E'], [0, 222, 'S'], [-218, 4, 'W']])
+    sky.append(svg('text', { x, y, 'text-anchor': 'middle' }, name));
+  $('plot').append(sky, marks, reticle);
+
+  const idOf = s => `${s.constellation} ${s.svid}`;
+  const withId = (node, id) => { node.dataset.id = id; return node; };
+  let satellites = new Map(), heard = [], hovered = null, locked = null;
+
+  function drawSky(signals) {
+    satellites = new Map();
+    for (const one of signals) {
+      const known = satellites.get(idOf(one));
+      if (!known) satellites.set(idOf(one), { ...one });
+      else if (one.cn0_dbhz > known.cn0_dbhz) satellites.set(idOf(one), { ...one, used_in_fix: one.used_in_fix || known.used_in_fix });
+      else known.used_in_fix ||= one.used_in_fix;
+    }
+    const all = [...satellites.values()];
+    const used = all.filter(s => s.used_in_fix).length;
+    marks.replaceChildren(...all.filter(s => s.x != null).sort((a, b) => a.used_in_fix - b.used_in_fix)
+      .flatMap(s => {
+        const transform = `translate(${s.x * RADIUS} ${s.y * RADIUS})`;
+        return [svg('path', { d: glyph(s.constellation), transform, class: s.used_in_fix ? 'used' : 'tracked' }),
+                withId(svg('circle', { r: 12, transform, class: 'hit' }), idOf(s))];
+      }));
+    $('plot').setAttribute('aria-label', `${all.length} satellites tracked, ${used} used in the fix`);
+
+    const names = ORDER.filter(name => all.some(s => s.constellation === name));
+    $('legend').replaceChildren(...names.map(name => {
+      const item = document.createElement('span'), mark = svg('svg', { viewBox: '-8 -8 16 16' });
+      mark.append(svg('path', { d: glyph(name), class: 'tracked' }));
+      item.append(mark, name);
+      return item;
+    }), ...(all.length ? ['Filled: used in fix', 'Hollow: tracked'].map(text => {
+      const item = document.createElement('span');
+      item.textContent = text;
+      return item;
+    }) : []));
+    return { tracked: all.length, used };
+  }
+
+  function drawStrip(signals) {
+    const strip = $('strip'), width = strip.clientWidth, top = 8, base = 88, left = 28, strongest = 55;
+    const height = cn0 => Math.min(cn0, strongest) / strongest * (base - top);
+    strip.replaceChildren();
+    for (const level of [0, 20, 40]) {
+      const y = base - height(level) + 0.5;
+      strip.append(svg('path', { d: `M${left} ${y}H${width}`, class: 'hair' }),
+                   svg('text', { x: 0, y: y + 4 }, level));
+    }
+    if (!signals.length) return;
+    const groups = Map.groupBy(signals.toSorted((a, b) => ORDER.indexOf(a.constellation) - ORDER.indexOf(b.constellation)
+      || a.svid - b.svid || b.carrier_freq_hz - a.carrier_freq_hz), s => s.constellation);
+    const slot = Math.min(26, (width - left - 8) / (signals.length + groups.size));
+    let x = left + 8;
+    for (const [name, members] of groups) {
+      const start = x;
+      for (const s of members) {
+        const tall = height(s.cn0_dbhz), wide = Math.max(2, slot - 4), used = s.used_in_fix;
+        const inset = used ? 0 : 0.5;
+        strip.append(svg('rect', { x: x + inset, y: base - tall + inset, width: wide - 2 * inset,
+                                   height: Math.max(1, tall - inset), fill: used ? '#fff' : '#000',
+                                   stroke: used ? 'none' : '#fff' }),
+                     withId(svg('rect', { x: x - 2, y: top, width: slot, height: base - top, class: 'hit' }), idOf(s)));
+        x += slot;
+      }
+      strip.append(svg('path', { d: glyph(name), class: 'tracked',
+                                 transform: `translate(${(start + x - 4) / 2} ${base + 14}) scale(.8)` }));
+      x += slot;
+    }
+    strip.append(svg('text', { x: width, y: 10, 'text-anchor': 'end' }, 'C/N0, dB-Hz'));
+  }
+
+  function drawSelection() {
+    const id = locked ?? hovered, s = satellites.get(id);
+    reticle.replaceChildren();
+    document.querySelectorAll('#strip .reticle').forEach(node => node.remove());
+    if (s?.x != null) {
+      // Locked adds the crosshair, so the two states can be told apart.
+      const d = 'M13 0A13 13 0 1 1 -13 0A13 13 0 1 1 13 0' + (locked ? 'M0 -13V-25M0 13V25M-13 0H-25M13 0H25' : '');
+      reticle.append(svg('path', { d, class: 'reticle', transform: `translate(${s.x * RADIUS} ${s.y * RADIUS})` }));
+    }
+    if (s) {
+      for (const hit of document.querySelectorAll('#strip .hit')) {
+        if (hit.dataset.id !== id) continue;
+        const x = Number(hit.getAttribute('x')) + 0.5, wide = Number(hit.getAttribute('width')) - 1;
+        $('strip').append(svg('rect', { x, y: 4.5, width: wide, height: 84, class: 'reticle' }));
+      }
+    }
+    if (!id) return $('card').replaceChildren();
+    const title = document.createElement('h2'), craft = document.createElement('p'), list = document.createElement('dl');
+    title.textContent = id;
+    craft.className = 'quiet';
+    craft.textContent = s ? [s.name, s.block, s.launched && `launched ${s.launched}`].filter(Boolean).join(', ') : '';
+    rows(list, [
+      ['Azimuth', unit(s?.azimuth_deg, '°', 0).replace(' °', '°')],
+      ['Elevation', unit(s?.elevation_deg, '°', 0).replace(' °', '°')],
+      ['Distance', s?.range_km ? `${s.range_km.toLocaleString('en-US')} km` : '–'],
+      ['Light time', unit(s?.travel_ms, 'ms', 1)], ['C/N0', unit(s?.cn0_dbhz, 'dB-Hz', 1)],
+      ['Status', !s ? 'NOT HEARD' : s.used_in_fix ? 'USED IN FIX' : 'TRACKED'],
+    ]);
+    $('card').replaceChildren(title, craft, list);
+  }
+
+  const hover = id => { if (id !== hovered) { hovered = id; drawSelection(); } };
+  document.addEventListener('pointermove', event => hover(event.target.dataset?.id ?? null));
+  document.documentElement.addEventListener('pointerleave', () => hover(null));
+  document.addEventListener('click', event => {
+    if (event.target.closest('button')) return;
+    locked = event.target.dataset?.id ?? null;
+    drawSelection();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { locked = null; drawSelection(); }
+    if (event.key.toLowerCase() === 'h' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.repeat) {
+      localStorage.setItem('private', document.documentElement.classList.toggle('private') ? 'yes' : 'no');
+      drawStrip(heard);
+      drawSelection();
+      drawTrends();
+    }
+  });
+
+  const SPAN = 120;
+  const history = [];
+
+  function drawTrend(chart, key, suffix, floor) {
+    const width = chart.clientWidth, tall = chart.clientHeight, now = Date.now();
+    const points = history.filter(one => one[key] != null);
+    chart.replaceChildren();
+    if (points.length < 2) return;
+    const values = points.map(one => one[key]);
+    const middle = (Math.min(...values) + Math.max(...values)) / 2;
+    // Without a minimum height, one dBm of flicker would fill the chart.
+    const reach = Math.max(floor, Math.max(...values) - Math.min(...values)) / 2;
+    const at = one => [width - (now - one.time) / 1000 / SPAN * width,
+                       tall / 2 - (one[key] - middle) / reach * (tall / 2 - 3)];
+    let path = '', before = null;
+    for (const one of points) {
+      path += `${before && one.time - before.time < 3500 ? 'L' : 'M'}${at(one).map(v => v.toFixed(1)).join(' ')}`;
+      before = one;
+    }
+    chart.append(svg('path', { d: path, class: 'trace' }),
+      withTip(svg('rect', { width, height: tall, class: 'hit' }), event => {
+        const x = event.clientX - chart.getBoundingClientRect().left;
+        const near = points.reduce((a, b) => Math.abs(at(a)[0] - x) < Math.abs(at(b)[0] - x) ? a : b);
+        return `${unit(near[key], suffix)}, ${Math.round((Date.now() - near.time) / 1000)} s ago`;
+      }));
+  }
+
+  function drawTrends() {
+    drawTrend($('rssi-trend'), 'rssi', 'dBm', 10);
+    drawTrend($('jitter-trend'), 'jitter', 'ms', 10);
+  }
+
+  let copyText = null;
+
+  function render(packet) {
+    const signals = packet ? packet.satellites.filter(s => s.cn0_dbhz > 0) : [];
+    const { tracked, used } = drawSky(signals);
+    heard = signals;
+    drawStrip(signals);
+    drawSelection();
+    if (packet) $('status').textContent = tracked || !packet.satellites.length
+      ? `${used} used, ${tracked} tracked` : `None heard, ${packet.satellites.length} signals expected`;
+
+    const stamp = packet?.stamp;
+    copyText = packet?.markdown ?? null;
+    $('copy').disabled = !copyText;
+    rows($('stamp'), [
+      ['Time', stamp?.timestamp], ['Latitude', stamp?.lat.toFixed(6)], ['Longitude', stamp?.lon.toFixed(6)],
+      ['Altitude', unit(stamp?.altitude_m, 'm')], ['Accuracy', stamp ? `±${unit(stamp.accuracy_m, 'm')}` : '–'],
+      ['Speed', unit(packet?.fix?.speed, 'm/s', 1)], ['Satellites', stamp?.satellites_used], ['Source', stamp?.source],
+    ]);
+
+    const wifi = packet?.rf.wifi, cell = packet?.rf.cell;
+    if (packet) history.push({ time: Date.now(), rssi: wifi?.rssi_dbm, jitter: wifi?.jitter_ms });
+    while (history.length && Date.now() - history[0].time > SPAN * 1000) history.shift();
+    $('rssi').textContent = unit(wifi?.rssi_dbm, 'dBm');
+    $('jitter').textContent = unit(wifi?.jitter_ms, 'ms');
+    drawTrends();
+    rows($('wifi'), [
+      ['Link', unit(wifi?.link_mbps, 'Mbps')], ['Frequency', unit(wifi?.freq_mhz, 'MHz')],
+      ['Standard', wifi?.standard], ['Access point', wifi?.bssid],
+    ]);
+    rows($('cell'), [
+      ['Network', cell?.type], ['Band', cell?.band], ['RSRP', unit(cell?.rsrp_dbm, 'dBm')],
+      ['RSRQ', unit(cell?.rsrq_db, 'dB')], ['SINR', unit(cell?.sinr_db, 'dB')], ['Cell ID (PCI)', cell?.pci],
+    ]);
+  }
+
+  let socket = null, retry = null;
+
+  function lost(message) {
+    render(null);
+    $('status').textContent = message;
+  }
+
+  function connect() {
+    clearTimeout(retry);
+    if (socket || document.hidden) return;
+    const mine = socket = new WebSocket(`ws://${location.host}/stream`);
+    mine.onmessage = event => {
+      const message = JSON.parse(event.data);
+      if (message.type === 'packet') render(message); else lost(message.message);
+    };
+    mine.onclose = () => {
+      if (socket !== mine) return;
+      socket = null;
+      lost('telemetry.py is not running');
+      retry = setTimeout(connect, 2000);
+    };
+  }
+
+  // An open connection keeps the phone's satellite receiver on, so let go when nobody is looking.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return connect();
+    const old = socket;
+    socket = null;
+    old?.close();
+  });
+
+  $('copy').addEventListener('click', async () => {
+    let said = 'Copied';
+    try { await navigator.clipboard.writeText(copyText); } catch { said = 'Copy failed'; }
+    $('copy').textContent = said;
+    setTimeout(() => { $('copy').textContent = 'Copy stamp'; }, 1500);
+  });
+
+  render(null);
+  connect();
+</script>
+</html>

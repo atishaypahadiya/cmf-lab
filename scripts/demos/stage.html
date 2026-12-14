@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Stage</title>
+<style>
+  :root { --ink: #fff; --quiet: #8c8c8c; --line: #222; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: #000; color: var(--ink); }
+  body { display: flex; font: 400 14.5px/1.55 ui-monospace, Menlo, monospace; }
+  body.phone-first { flex-direction: row-reverse; }
+  #terminal { flex: 1; min-width: 0; padding: 36px 30px; display: flex; flex-direction: column; justify-content: flex-end; }
+  #terminal.top { justify-content: flex-start; }
+  #lines { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #lines > * { min-height: 1.55em; }
+  body:not(.phone-first) #lines > * { padding-left: 2ch; text-indent: -2ch; }
+  #lines i { font-style: normal; color: var(--quiet); }
+  #side { width: 378px; border-left: 1px solid var(--line); display: grid; place-items: center; }
+  .phone-first #side { border-left: 0; border-right: 1px solid var(--line); }
+  #phone { position: relative; width: 290px; height: 640px; border: 1px solid #555; border-radius: 30px; overflow: hidden; }
+  #phone img { display: block; width: 288px; height: 638px; }
+  #touch { position: absolute; width: 44px; height: 44px; margin: -22px; border: 1.5px solid #fff; border-radius: 50%; opacity: 0; }
+</style>
+<div id="terminal"><div id="lines"></div></div>
+<div id="side"><div id="phone"><img id="film" alt=""><div id="touch"></div></div></div>
+<script>
+  const $ = id => document.getElementById(id)
+  // A line is a list of [text, quiet] pieces.
+  function show({ lines, film, touch }) {
+    $('lines').replaceChildren(...lines.map(pieces => {
+      const line = document.createElement('div')
+      line.append(...pieces.map(([text, quiet]) => {
+        const piece = document.createElement(quiet ? 'i' : 'span')
+        piece.textContent = text
+        return piece
+      }))
+      return line
+    }))
+    $('touch').style.opacity = touch ? touch.seen : 0
+    if (touch) {
+      $('touch').style.left = `${touch.x * 288}px`
+      $('touch').style.top = `${touch.y * 638}px`
+      $('touch').style.transform = `scale(${touch.size})`
+    }
+    if ($('film').src === film) return
+    $('film').src = film
+    return $('film').decode()
+  }
+</script>
+</html>

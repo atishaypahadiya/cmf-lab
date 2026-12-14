@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No permissions at all: readings leave only over adb, and only while the Mac is listening. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.cmflab.magscan" android:versionCode="2" android:versionName="1.1">
+  <application android:label="CmfMag" android:icon="@drawable/icon" android:allowBackup="false"
+      android:theme="@style/Face">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+        android:screenOrientation="portrait" android:configChanges="density|fontScale|uiMode">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

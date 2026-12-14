@@ -1,0 +1,845 @@
+{
+ "checked": "2026-12-13",
+ "sources": [
+  "https://files.igs.org/pub/station/general/igs_satellite_metadata.snx",
+  "https://www.navcen.uscg.gov/gps-constellation",
+  "https://www.gsc-europa.eu/system-service-status/constellation-information",
+  "https://glonass-iac.ru/glonass/sostavOG/sostavOG_json.php?lang=en&sort=point",
+  "https://celestrak.org/satcat/records.php?GROUP=gnss&FORMAT=csv",
+  "https://celestrak.org/satcat/records.php?GROUP=sbas&FORMAT=csv"
+ ],
+ "satellites": {
+  "GPS": {
+   "1": {
+    "name": "SVN 80",
+    "block": "Block III",
+    "launched": 2024,
+    "altitude_km": 20180
+   },
+   "2": {
+    "name": "SVN 61",
+    "block": "Block IIR",
+    "launched": 2004,
+    "altitude_km": 20180
+   },
+   "3": {
+    "name": "SVN 69",
+    "block": "Block IIF",
+    "launched": 2014,
+    "altitude_km": 20180
+   },
+   "4": {
+    "name": "SVN 74",
+    "block": "Block III",
+    "launched": 2018,
+    "altitude_km": 20180
+   },
+   "5": {
+    "name": "SVN 50",
+    "block": "Block IIR-M",
+    "launched": 2009,
+    "altitude_km": 20180
+   },
+   "6": {
+    "name": "SVN 67",
+    "block": "Block IIF",
+    "launched": 2014,
+    "altitude_km": 20180
+   },
+   "7": {
+    "name": "SVN 48",
+    "block": "Block IIR-M",
+    "launched": 2008,
+    "altitude_km": 20180
+   },
+   "8": {
+    "name": "SVN 72",
+    "block": "Block IIF",
+    "launched": 2015,
+    "altitude_km": 20180
+   },
+   "9": {
+    "name": "SVN 68",
+    "block": "Block IIF",
+    "launched": 2014,
+    "altitude_km": 20180
+   },
+   "10": {
+    "name": "SVN 73",
+    "block": "Block IIF",
+    "launched": 2015,
+    "altitude_km": 20180
+   },
+   "11": {
+    "name": "SVN 78",
+    "block": "Block III",
+    "launched": 2021,
+    "altitude_km": 20180
+   },
+   "12": {
+    "name": "SVN 58",
+    "block": "Block IIR-M",
+    "launched": 2006,
+    "altitude_km": 20180
+   },
+   "13": {
+    "name": "SVN 83",
+    "block": "Block III",
+    "launched": 2026,
+    "altitude_km": 20180
+   },
+   "14": {
+    "name": "SVN 77",
+    "block": "Block III",
+    "launched": 2020,
+    "altitude_km": 20180
+   },
+   "15": {
+    "name": "SVN 55",
+    "block": "Block IIR-M",
+    "launched": 2007,
+    "altitude_km": 20180
+   },
+   "16": {
+    "name": "SVN 56",
+    "block": "Block IIR",
+    "launched": 2003,
+    "altitude_km": 20180
+   },
+   "17": {
+    "name": "SVN 53",
+    "block": "Block IIR-M",
+    "launched": 2005,
+    "altitude_km": 20180
+   },
+   "18": {
+    "name": "SVN 75",
+    "block": "Block III",
+    "launched": 2019,
+    "altitude_km": 20180
+   },
+   "19": {
+    "name": "SVN 59",
+    "block": "Block IIR",
+    "launched": 2004,
+    "altitude_km": 20180
+   },
+   "20": {
+    "name": "SVN 82",
+    "block": "Block III",
+    "launched": 2026,
+    "altitude_km": 20180
+   },
+   "21": {
+    "name": "SVN 81",
+    "block": "Block III",
+    "launched": 2025,
+    "altitude_km": 20180
+   },
+   "22": {
+    "name": "SVN 44",
+    "block": "Block IIR",
+    "launched": 2000,
+    "altitude_km": 20180
+   },
+   "23": {
+    "name": "SVN 76",
+    "block": "Block III",
+    "launched": 2020,
+    "altitude_km": 20180
+   },
+   "24": {
+    "name": "SVN 65",
+    "block": "Block IIF",
+    "launched": 2012,
+    "altitude_km": 20180
+   },
+   "25": {
+    "name": "SVN 62",
+    "block": "Block IIF",
+    "launched": 2010,
+    "altitude_km": 20180
+   },
+   "26": {
+    "name": "SVN 71",
+    "block": "Block IIF",
+    "launched": 2015,
+    "altitude_km": 20180
+   },
+   "27": {
+    "name": "SVN 66",
+    "block": "Block IIF",
+    "launched": 2013,
+    "altitude_km": 20180
+   },
+   "28": {
+    "name": "SVN 79",
+    "block": "Block III",
+    "launched": 2023,
+    "altitude_km": 20180
+   },
+   "29": {
+    "name": "SVN 57",
+    "block": "Block IIR-M",
+    "launched": 2007,
+    "altitude_km": 20180
+   },
+   "30": {
+    "name": "SVN 64",
+    "block": "Block IIF",
+    "launched": 2014,
+    "altitude_km": 20180
+   },
+   "31": {
+    "name": "SVN 52",
+    "block": "Block IIR-M",
+    "launched": 2006,
+    "altitude_km": 20180
+   },
+   "32": {
+    "name": "SVN 70",
+    "block": "Block IIF",
+    "launched": 2016,
+    "altitude_km": 20180
+   }
+  },
+  "Galileo": {
+   "1": {
+    "name": "GSAT0210",
+    "block": "Galileo FOC",
+    "launched": 2016,
+    "altitude_km": 23222
+   },
+   "2": {
+    "name": "GSAT0211",
+    "block": "Galileo FOC",
+    "launched": 2016,
+    "altitude_km": 23222
+   },
+   "3": {
+    "name": "GSAT0212",
+    "block": "Galileo FOC",
+    "launched": 2016,
+    "altitude_km": 23222
+   },
+   "4": {
+    "name": "GSAT0213",
+    "block": "Galileo FOC",
+    "launched": 2016,
+    "altitude_km": 23222
+   },
+   "5": {
+    "name": "GSAT0214",
+    "block": "Galileo FOC",
+    "launched": 2016,
+    "altitude_km": 23222
+   },
+   "6": {
+    "name": "GSAT0227",
+    "block": "Galileo FOC",
+    "launched": 2024,
+    "altitude_km": 23222
+   },
+   "7": {
+    "name": "GSAT0207",
+    "block": "Galileo FOC",
+    "launched": 2016,
+    "altitude_km": 23222
+   },
+   "8": {
+    "name": "GSAT0208",
+    "block": "Galileo FOC",
+    "launched": 2015,
+    "altitude_km": 23222
+   },
+   "9": {
+    "name": "GSAT0209",
+    "block": "Galileo FOC",
+    "launched": 2015,
+    "altitude_km": 23222
+   },
+   "10": {
+    "name": "GSAT0224",
+    "block": "Galileo FOC",
+    "launched": 2021,
+    "altitude_km": 23222
+   },
+   "11": {
+    "name": "GSAT0101",
+    "block": "Galileo IOV",
+    "launched": 2011,
+    "altitude_km": 23222
+   },
+   "12": {
+    "name": "GSAT0102",
+    "block": "Galileo IOV",
+    "launched": 2011,
+    "altitude_km": 23222
+   },
+   "13": {
+    "name": "GSAT0220",
+    "block": "Galileo FOC",
+    "launched": 2018,
+    "altitude_km": 23222
+   },
+   "14": {
+    "name": "GSAT0202",
+    "block": "Galileo FOC",
+    "launched": 2014,
+    "altitude_km": null
+   },
+   "15": {
+    "name": "GSAT0221",
+    "block": "Galileo FOC",
+    "launched": 2018,
+    "altitude_km": 23222
+   },
+   "16": {
+    "name": "GSAT0232",
+    "block": "Galileo FOC",
+    "launched": 2024,
+    "altitude_km": 23222
+   },
+   "18": {
+    "name": "GSAT0201",
+    "block": "Galileo FOC",
+    "launched": 2014,
+    "altitude_km": null
+   },
+   "19": {
+    "name": "GSAT0103",
+    "block": "Galileo IOV",
+    "launched": 2012,
+    "altitude_km": 23222
+   },
+   "21": {
+    "name": "GSAT0215",
+    "block": "Galileo FOC",
+    "launched": 2017,
+    "altitude_km": 23222
+   },
+   "22": {
+    "name": "GSAT0204",
+    "block": "Galileo FOC",
+    "launched": 2015,
+    "altitude_km": 23222
+   },
+   "23": {
+    "name": "GSAT0226",
+    "block": "Galileo FOC",
+    "launched": 2024,
+    "altitude_km": 23222
+   },
+   "25": {
+    "name": "GSAT0216",
+    "block": "Galileo FOC",
+    "launched": 2017,
+    "altitude_km": 23222
+   },
+   "26": {
+    "name": "GSAT0203",
+    "block": "Galileo FOC",
+    "launched": 2015,
+    "altitude_km": 23222
+   },
+   "27": {
+    "name": "GSAT0217",
+    "block": "Galileo FOC",
+    "launched": 2017,
+    "altitude_km": 23222
+   },
+   "28": {
+    "name": "GSAT0233",
+    "block": "Galileo FOC",
+    "launched": 2025,
+    "altitude_km": 23222
+   },
+   "29": {
+    "name": "GSAT0225",
+    "block": "Galileo FOC",
+    "launched": 2024,
+    "altitude_km": 23222
+   },
+   "30": {
+    "name": "GSAT0206",
+    "block": "Galileo FOC",
+    "launched": 2015,
+    "altitude_km": 23222
+   },
+   "31": {
+    "name": "GSAT0218",
+    "block": "Galileo FOC",
+    "launched": 2017,
+    "altitude_km": 23222
+   },
+   "32": {
+    "name": "GSAT0234",
+    "block": "Galileo FOC",
+    "launched": 2025,
+    "altitude_km": 23222
+   },
+   "33": {
+    "name": "GSAT0222",
+    "block": "Galileo FOC",
+    "launched": 2018,
+    "altitude_km": 23222
+   },
+   "34": {
+    "name": "GSAT0223",
+    "block": "Galileo FOC",
+    "launched": 2021,
+    "altitude_km": 23222
+   },
+   "36": {
+    "name": "GSAT0219",
+    "block": "Galileo FOC",
+    "launched": 2018,
+    "altitude_km": 23222
+   }
+  },
+  "GLONASS": {
+   "1": {
+    "name": "Cosmos 2475 (743)",
+    "block": "GLONASS-M",
+    "launched": 2011,
+    "altitude_km": 19130
+   },
+   "2": {
+    "name": "Cosmos 2485 (747)",
+    "block": "GLONASS-M",
+    "launched": 2013,
+    "altitude_km": 19130
+   },
+   "3": {
+    "name": "Cosmos 2476 (744)",
+    "block": "GLONASS-M",
+    "launched": 2011,
+    "altitude_km": 19130
+   },
+   "4": {
+    "name": "Cosmos 2544 (759)",
+    "block": "GLONASS-M",
+    "launched": 2019,
+    "altitude_km": 19130
+   },
+   "5": {
+    "name": "Cosmos 2527 (756)",
+    "block": "GLONASS-M",
+    "launched": 2018,
+    "altitude_km": 19130
+   },
+   "6": {
+    "name": "Cosmos 2584 (704K)",
+    "block": "GLONASS-K2",
+    "launched": 2025,
+    "altitude_km": 19130
+   },
+   "7": {
+    "name": "Cosmos 2477 (745)",
+    "block": "GLONASS-M",
+    "launched": 2011,
+    "altitude_km": 19130
+   },
+   "8": {
+    "name": "Cosmos 2569 (703K)",
+    "block": "GLONASS-K2",
+    "launched": 2023,
+    "altitude_km": 19130
+   },
+   "9": {
+    "name": "Cosmos 2501 (702K)",
+    "block": "GLONASS-K",
+    "launched": 2014,
+    "altitude_km": 19130
+   },
+   "10": {
+    "name": "Cosmos 2620 (709K)",
+    "block": "GLONASS-K",
+    "launched": 2026,
+    "altitude_km": 19130
+   },
+   "11": {
+    "name": "Cosmos 2547 (705K)",
+    "block": "GLONASS-K",
+    "launched": 2020,
+    "altitude_km": 19130
+   },
+   "12": {
+    "name": "Cosmos 2534 (758)",
+    "block": "GLONASS-M",
+    "launched": 2019,
+    "altitude_km": 19130
+   },
+   "13": {
+    "name": "Cosmos 2621",
+    "block": "GLONASS-K",
+    "launched": 2026,
+    "altitude_km": 19130
+   },
+   "14": {
+    "name": "Cosmos 2522 (752)",
+    "block": "GLONASS-M",
+    "launched": 2017,
+    "altitude_km": 19130
+   },
+   "15": {
+    "name": "Cosmos 2529 (757)",
+    "block": "GLONASS-M",
+    "launched": 2018,
+    "altitude_km": 19130
+   },
+   "16": {
+    "name": "Cosmos 2564 (761)",
+    "block": "GLONASS-M",
+    "launched": 2022,
+    "altitude_km": 19130
+   },
+   "17": {
+    "name": "Cosmos 2514 (751)",
+    "block": "GLONASS-M",
+    "launched": 2016,
+    "altitude_km": 19130
+   },
+   "18": {
+    "name": "Cosmos 2492 (754)",
+    "block": "GLONASS-M",
+    "launched": 2014,
+    "altitude_km": 19130
+   },
+   "19": {
+    "name": "Cosmos 2559 (707K)",
+    "block": "GLONASS-K",
+    "launched": 2022,
+    "altitude_km": 19130
+   },
+   "20": {
+    "name": "Cosmos 2596 (708K)",
+    "block": "GLONASS-K",
+    "launched": 2025,
+    "altitude_km": 19130
+   },
+   "21": {
+    "name": "Cosmos 2500 (755)",
+    "block": "GLONASS-M",
+    "launched": 2014,
+    "altitude_km": 19130
+   },
+   "22": {
+    "name": "Cosmos 2557 (706K)",
+    "block": "GLONASS-K",
+    "launched": 2022,
+    "altitude_km": 19130
+   },
+   "23": {
+    "name": "Cosmos 2619 (713K)",
+    "block": "GLONASS-K",
+    "launched": 2026,
+    "altitude_km": 19130
+   },
+   "24": {
+    "name": "Cosmos 2545 (760)",
+    "block": "GLONASS-M",
+    "launched": 2020,
+    "altitude_km": 19130
+   }
+  },
+  "BeiDou": {
+   "1": {
+    "name": "BeiDou-3 G4",
+    "block": "BeiDou-3 GEO",
+    "launched": 2023,
+    "altitude_km": 35786
+   },
+   "2": {
+    "name": "BeiDou-3 G2",
+    "block": "BeiDou-3 GEO",
+    "launched": 2020,
+    "altitude_km": 35786
+   },
+   "3": {
+    "name": "BeiDou-3 G3",
+    "block": "BeiDou-3 GEO",
+    "launched": 2020,
+    "altitude_km": 35786
+   },
+   "4": {
+    "name": "BeiDou-3 G1",
+    "block": "BeiDou-3 GEO",
+    "launched": 2018,
+    "altitude_km": 35786
+   },
+   "6": {
+    "name": "BeiDou-3 IGSO-1",
+    "block": "BeiDou-3 IGSO",
+    "launched": 2019,
+    "altitude_km": 35786
+   },
+   "7": {
+    "name": "BeiDou-3 IGSO-2",
+    "block": "BeiDou-3 IGSO",
+    "launched": 2019,
+    "altitude_km": 35786
+   },
+   "8": {
+    "name": "BeiDou-3 IGSO-3",
+    "block": "BeiDou-3 IGSO",
+    "launched": 2019,
+    "altitude_km": 35786
+   },
+   "9": {
+    "name": "BeiDou-2 IGSO-6",
+    "block": "BeiDou-2 IGSO",
+    "launched": 2016,
+    "altitude_km": 35786
+   },
+   "10": {
+    "name": "BeiDou-2 IGSO-7",
+    "block": "BeiDou-2 IGSO",
+    "launched": 2018,
+    "altitude_km": 35786
+   },
+   "11": {
+    "name": "BeiDou-3 M25",
+    "block": "BeiDou-3 MEO",
+    "launched": 2024,
+    "altitude_km": 21528
+   },
+   "12": {
+    "name": "BeiDou-3 M26",
+    "block": "BeiDou-3 MEO",
+    "launched": 2023,
+    "altitude_km": 21528
+   },
+   "13": {
+    "name": "BeiDou-3 M27",
+    "block": "BeiDou-3 MEO",
+    "launched": 2024,
+    "altitude_km": 21528
+   },
+   "14": {
+    "name": "BeiDou-3 M28",
+    "block": "BeiDou-3 MEO",
+    "launched": 2023,
+    "altitude_km": 21528
+   },
+   "19": {
+    "name": "BeiDou-3 M1",
+    "block": "BeiDou-3 MEO",
+    "launched": 2017,
+    "altitude_km": 21528
+   },
+   "20": {
+    "name": "BeiDou-3 M2",
+    "block": "BeiDou-3 MEO",
+    "launched": 2017,
+    "altitude_km": 21528
+   },
+   "21": {
+    "name": "BeiDou-3 M3",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "22": {
+    "name": "BeiDou-3 M4",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "23": {
+    "name": "BeiDou-3 M5",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "24": {
+    "name": "BeiDou-3 M6",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "25": {
+    "name": "BeiDou-3 M11",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "26": {
+    "name": "BeiDou-3 M12",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "27": {
+    "name": "BeiDou-3 M7",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "28": {
+    "name": "BeiDou-3 M8",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "29": {
+    "name": "BeiDou-3 M9",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "30": {
+    "name": "BeiDou-3 M10",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "31": {
+    "name": "BeiDou-3 M22",
+    "block": "BeiDou-3 MEO",
+    "launched": 2019,
+    "altitude_km": 21528
+   },
+   "32": {
+    "name": "BeiDou-3 M13",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "33": {
+    "name": "BeiDou-3 M14",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "34": {
+    "name": "BeiDou-3 M15",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "35": {
+    "name": "BeiDou-3 M16",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "36": {
+    "name": "BeiDou-3 M17",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "37": {
+    "name": "BeiDou-3 M18",
+    "block": "BeiDou-3 MEO",
+    "launched": 2018,
+    "altitude_km": 21528
+   },
+   "38": {
+    "name": "BeiDou-3 M21",
+    "block": "BeiDou-3 MEO",
+    "launched": 2019,
+    "altitude_km": 21528
+   },
+   "39": {
+    "name": "BeiDou-3 M23",
+    "block": "BeiDou-3 MEO",
+    "launched": 2019,
+    "altitude_km": 21528
+   },
+   "40": {
+    "name": "BeiDou-3 M24",
+    "block": "BeiDou-3 MEO",
+    "launched": 2019,
+    "altitude_km": 21528
+   },
+   "41": {
+    "name": "BeiDou-3 M19",
+    "block": "BeiDou-3 MEO",
+    "launched": 2019,
+    "altitude_km": 21528
+   },
+   "42": {
+    "name": "BeiDou-3 M20",
+    "block": "BeiDou-3 MEO",
+    "launched": 2019,
+    "altitude_km": 21528
+   }
+  },
+  "SBAS": {
+   "122": {
+    "name": "Inmarsat 4-F2",
+    "block": "SOUTHPAN",
+    "launched": 2005,
+    "altitude_km": 35786
+   },
+   "140": {
+    "name": "Luch 5A",
+    "block": "SDCM",
+    "launched": 2011,
+    "altitude_km": 35786
+   },
+   "136": {
+    "name": "SES-5",
+    "block": "EGNOS",
+    "launched": 2012,
+    "altitude_km": 35786
+   },
+   "128": {
+    "name": "GSAT-10",
+    "block": "GAGAN",
+    "launched": 2012,
+    "altitude_km": 35786
+   },
+   "125": {
+    "name": "Luch 5B",
+    "block": "SDCM",
+    "launched": 2012,
+    "altitude_km": 35786
+   },
+   "123": {
+    "name": "Astra 5B",
+    "block": "EGNOS",
+    "launched": 2014,
+    "altitude_km": 35786
+   },
+   "141": {
+    "name": "Luch 5V",
+    "block": "SDCM",
+    "launched": 2014,
+    "altitude_km": 35786
+   },
+   "139": {
+    "name": "GSAT-15",
+    "block": "GAGAN",
+    "launched": 2015,
+    "altitude_km": 35786
+   },
+   "131": {
+    "name": "Eutelsat 117 West B",
+    "block": "WAAS",
+    "launched": 2016,
+    "altitude_km": 35786
+   },
+   "133": {
+    "name": "SES-15",
+    "block": "WAAS",
+    "launched": 2017,
+    "altitude_km": 35786
+   },
+   "121": {
+    "name": "Eutelsat 5 West B",
+    "block": "EGNOS",
+    "launched": 2019,
+    "altitude_km": 35786
+   },
+   "135": {
+    "name": "Galaxy 30",
+    "block": "WAAS",
+    "launched": 2020,
+    "altitude_km": 35786
+   }
+  }
+ }
+}

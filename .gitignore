@@ -1,0 +1,45 @@
+# Yours: settings, keys, and what the phone told you
+config.toml
+blocked_apps.json
+.env*
+.phone_serial
+.pad_token
+.last_ui.json
+*.sock
+*.log
+telemetry/stamps.jsonl
+mag-scan/scans/
+mag-scan/calibration.json
+mag-scan/last-tumble.npz
+*.m4a
+*.wav
+*.mp3
+*.mp4
+
+# Signing keys
+*.keystore
+*.jks
+
+# Built or downloaded
+build/
+*.apk
+*.dex
+*.idsig
+voice-journal/places.tsv
+
+# Screenshots, which can show anything
+*.png
+!docs/assets/*.png
+
+# Agent instructions and local tool state
+CLAUDE.md
+.claude/
+private/
+
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+.idea/
+.vscode/

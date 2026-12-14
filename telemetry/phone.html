@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Receiver</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #fff; --quiet: #8c8c8c; --line: #333; }
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; background: #000; color: var(--ink); overscroll-behavior: none; }
+  body { font: 400 13px/1.5 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #note { position: fixed; top: calc(env(safe-area-inset-top) + 24px); width: 100%; text-align: center;
+          font-family: system-ui, sans-serif; color: var(--quiet); }
+  footer { position: fixed; inset: auto 24px calc(env(safe-area-inset-bottom) + 28px); }
+  #readout { display: flex; justify-content: space-between; white-space: pre; }
+  #scope { height: 72px; }
+  #ticker { overflow: hidden; white-space: pre; }
+  #ticker div { width: max-content; will-change: transform; }
+  #ticker span { color: var(--quiet); }
+  #ticker .used { color: var(--ink); }
+  #beat { display: flex; align-items: center; gap: 12px; margin-top: 16px; color: var(--quiet); }
+  #wire { position: relative; flex: 1; height: 1px; background: var(--line); }
+  #wire i { position: absolute; top: 0; left: 0; width: 24px; height: 1px; background: var(--ink); opacity: 0; }
+</style>
+
+<canvas id="field"></canvas>
+<p id="note">Tap for full screen</p>
+<footer>
+  <div id="readout"><span id="band">–</span><span id="count">–</span><span id="accuracy">–</span></div>
+  <div id="scope"></div>
+  <div id="ticker"><div></div></div>
+  <div id="beat"><span>RX</span><div id="wire"><i></i></div><span>MAC</span></div>
+</footer>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const field = $('field'), pen = field.getContext('2d', { alpha: false });
+  const TAU = 2 * Math.PI, INNER = 20, SPEED = 150, HALF_ARC = 6 * Math.PI / 180;
+  const SAMPLE_RATE = 120, SCOPE_SECONDS = 4;
+  const LETTER = { GPS: 'G', GLONASS: 'R', Galileo: 'E', BeiDou: 'C', QZSS: 'J', NavIC: 'I', SBAS: 'S' };
+
+  // Signal strength as 0 to 1: barely heard to excellent.
+  const strength = cn0 => Math.min(1, Math.max(0, (cn0 - 15) / 30));
+  const grey = level => `rgb(${Math.round(255 * level)} ${Math.round(255 * level)} ${Math.round(255 * level)})`;
+
+  let width, height, centre, reach, ring, scope;
+  function measure() {
+    const scale = devicePixelRatio;
+    width = innerWidth;
+    height = innerHeight;
+    field.width = Math.round(width * scale);
+    field.height = Math.round(height * scale);
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    scope = $('scope').getBoundingClientRect();
+    const above = scope.top - 40;
+    centre = { x: width / 2, y: above * 0.52 };
+    ring = Math.min(width * 0.44, above * 0.42);
+    reach = ring * 1.9;
+  }
+  addEventListener('resize', () => { measure(); note(); });
+
+  const senders = new Map();
+  let waves = [], ticks = [], kicks = [];
+  const samples = new Float32Array(SAMPLE_RATE * SCOPE_SECONDS);
+  let sampled = 0, last = 0;
+
+  function receive(signals) {
+    const heard = new Map();
+    for (const one of signals) {
+      const id = `${LETTER[one.constellation] ?? '?'}${String(one.svid).padStart(2, '0')}`, known = heard.get(id);
+      if (!(one.cn0_dbhz > 0) || known && known.cn0_dbhz >= one.cn0_dbhz) continue;
+      heard.set(id, one);
+    }
+    for (const id of senders.keys()) if (!heard.has(id)) senders.delete(id);
+    const now = performance.now() / 1000;
+    for (const [id, one] of heard) {
+      const sender = senders.get(id) ?? { level: 0, due: now + (one.svid * 0.618) % 1 * 2 };
+      // The angle is measured from north, the canvas's from east.
+      senders.set(id, Object.assign(sender, { aim: strength(one.cn0_dbhz), used: one.used_in_fix,
+        angle: one.x == null ? null : (one.azimuth_deg - 90) * Math.PI / 180 }));
+    }
+    return heard;
+  }
+
+  function step(now, passed) {
+    for (const sender of senders.values()) {
+      sender.level += (sender.aim - sender.level) * Math.min(1, passed * 2);
+      if (sender.angle == null) continue;
+      if (now - sender.due > 1) sender.due = now;
+      if (now >= sender.due) {
+        waves.push({ born: now, angle: sender.angle, level: sender.level, used: sender.used });
+        sender.due += 2.2 - 1.65 * sender.level;
+      }
+    }
+    waves = waves.filter(wave => {
+      if (reach - SPEED * (now - wave.born) > INNER) return true;
+      kicks.push({ at: now, level: wave.level });
+      if (wave.used) ticks.push({ at: now, angle: wave.angle });
+      return false;
+    });
+    ticks = ticks.filter(tick => now - tick.at < 0.35);
+    kicks = kicks.filter(kick => now - kick.at < 0.8);
+    for (; sampled < now * SAMPLE_RATE; sampled++) {
+      const at = sampled / SAMPLE_RATE;
+      let sum = 0;
+      for (const kick of kicks) {
+        const age = at - kick.at;
+        if (age >= 0) sum += kick.level * Math.exp(-age / 0.12) * Math.sin(TAU * 11 * age);
+      }
+      samples[sampled % samples.length] = Math.tanh(sum * 0.7);
+    }
+  }
+
+  function arc(radius, from, to, shade) {
+    pen.strokeStyle = shade;
+    pen.beginPath();
+    pen.arc(centre.x, centre.y, radius, from, to);
+    pen.stroke();
+  }
+
+  function spoke(angle, from, to, shade) {
+    const x = Math.cos(angle), y = Math.sin(angle);
+    pen.strokeStyle = shade;
+    pen.beginPath();
+    pen.moveTo(centre.x + x * from, centre.y + y * from);
+    pen.lineTo(centre.x + x * to, centre.y + y * to);
+    pen.stroke();
+  }
+
+  function draw(now) {
+    pen.fillStyle = '#000';
+    pen.fillRect(0, 0, width, height);
+    pen.lineWidth = 1;
+    for (const part of [1 / 3, 2 / 3, 1]) arc(ring * part, 0, TAU, '#333');
+    for (const sender of senders.values())
+      if (sender.angle != null) spoke(sender.angle, ring, ring + 7, sender.used ? '#fff' : '#8c8c8c');
+
+    for (const wave of waves) {
+      const radius = reach - SPEED * (now - wave.born);
+      const arriving = Math.min(1, (reach - radius) / (reach * 0.35));
+      arc(radius, wave.angle - HALF_ARC, wave.angle + HALF_ARC, grey((0.14 + 0.86 * wave.level) * arriving));
+    }
+
+    for (let quarter = 0; quarter < 4; quarter++) spoke(quarter * TAU / 4, 4, 13, '#fff');
+    for (const tick of ticks) spoke(tick.angle, INNER - 4, INNER + 4, grey(1 - (now - tick.at) / 0.35));
+
+    const middle = scope.top + scope.height / 2, tall = scope.height / 2 - 10;
+    pen.strokeStyle = '#fff';
+    pen.beginPath();
+    for (let i = 1; i < samples.length; i++) {
+      const index = sampled - samples.length + i;
+      const x = scope.right - (now * SAMPLE_RATE - index) / samples.length * scope.width;
+      const y = middle - (index < 0 ? 0 : samples[index % samples.length]) * tall;
+      if (x >= scope.left) pen.lineTo(x, y);
+    }
+    pen.stroke();
+  }
+
+  const ticker = $('ticker').firstElementChild;
+  let listed = '', loop = 0;
+
+  function list(heard) {
+    const order = Object.values(LETTER).join('');
+    const ids = [...heard].sort(([a], [b]) => order.indexOf(a[0]) - order.indexOf(b[0]) || a.localeCompare(b));
+    const key = ids.map(([id, one]) => id + one.used_in_fix).join();
+    if (key === listed) return;
+    listed = key;
+    const names = () => ids.map(([id, one]) => {
+      const name = document.createElement('span');
+      name.textContent = `${id}  `;
+      name.classList.toggle('used', one.used_in_fix);
+      return name;
+    });
+    ticker.replaceChildren(...names());
+    const once = ticker.offsetWidth;
+    // Two copies make the scroll seamless, and a list that fits does not need to move.
+    loop = once > ticker.parentElement.clientWidth ? once : 0;
+    if (loop) ticker.append(...names());
+  }
+
+  function frame(time) {
+    const now = time / 1000, passed = now - last;
+    if (passed > 1) {
+      waves = []; kicks = []; ticks = [];
+      sampled = Math.floor(now * SAMPLE_RATE);
+      samples.fill(0);
+    }
+    last = now;
+    step(now, Math.min(passed, 0.1));
+    draw(now);
+    ticker.style.transform = loop ? `translateX(${-(now * 24) % loop}px)` : '';
+    requestAnimationFrame(frame);
+  }
+
+  let trouble = null;
+  // After a network drop Chrome brings its address bar back yet still reports full screen, so go by height.
+  // The allowance is for the strip beside a Mac's camera.
+  const filled = () => document.fullscreenElement && innerHeight > screen.height - 48;
+  function note() {
+    $('note').textContent = trouble ?? (filled() ? '' : 'Tap for full screen');
+  }
+
+  function show(message) {
+    trouble = message.type === 'packet' ? null : message.message;
+    note();
+    const heard = receive(message.satellites ?? []);
+    list(heard);
+    const all = [...heard.values()], used = all.filter(one => one.used_in_fix).length;
+    const main = all.find(one => one.signal === 'L1') ?? all.find(one => one.carrier_freq_hz);
+    $('band').textContent = main ? `${(main.carrier_freq_hz / 1e6).toFixed(2)} MHz · ${main.signal ?? ''}` : '–';
+    $('count').textContent = `${used} LOCK / ${all.length} TRK`;
+    $('accuracy').textContent = message.accuracy_m == null && message.fix?.accuracy_m == null
+      ? '–' : `±${(message.accuracy_m ?? message.fix.accuracy_m).toFixed(1)} m`;
+    if (message.type === 'packet')
+      $('wire').firstElementChild.animate([{ left: 0, opacity: 1 }, { left: 'calc(100% - 24px)', opacity: 1 }],
+        { duration: 550, easing: 'ease-in-out' });
+  }
+
+  let socket = null, retry = null;
+  function connect() {
+    clearTimeout(retry);
+    if (socket || document.hidden) return;
+    const mine = socket = new WebSocket(`ws://${location.host}/stream`);
+    mine.onmessage = event => show(JSON.parse(event.data));
+    mine.onclose = () => {
+      if (socket !== mine) return;
+      socket = null;
+      show({ type: 'status', message: 'Mac not connected' });
+      retry = setTimeout(connect, 2000);
+    };
+  }
+
+  async function stayAwake() {
+    try { await navigator.wakeLock.request('screen'); } catch {}
+  }
+
+  // An open connection keeps the satellite receiver on, so let go when the page is out of sight.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { stayAwake(); return connect(); }
+    const old = socket;
+    socket = null;
+    old?.close();
+  });
+  document.addEventListener('click', async () => {
+    stayAwake();
+    if (filled()) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch {}
+  });
+  document.addEventListener('fullscreenchange', () => { note(); measure(); });
+
+  measure();
+  stayAwake();
+  connect();
+  requestAnimationFrame(frame);
+</script>
+</html>

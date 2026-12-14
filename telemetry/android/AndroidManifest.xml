@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No INTERNET permission on purpose: the app cannot send a location anywhere, only answer adb. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.cmflab.telemetry" android:versionCode="3" android:versionName="1.2">
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- Only adb can grant this one. Auto-ADB uses it to switch wireless debugging on. -->
+  <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+  <application android:label="CmfTelemetry" android:icon="@drawable/icon" android:allowBackup="false"
+      android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <!-- DUMP is held by adb and the system but never by ordinary apps, so only they can start this. -->
+    <service android:name=".TelemetryService" android:exported="true"
+        android:permission="android.permission.DUMP" android:foregroundServiceType="location" />
+    <receiver android:name=".AutoAdbReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+    <service android:name=".AutoAdbJob" android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+  </application>
+</manifest>
