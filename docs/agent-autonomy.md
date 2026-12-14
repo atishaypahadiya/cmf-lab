@@ -23,7 +23,17 @@ adb shell am start -a android.intent.action.VIEW -d http://localhost:3000 com.an
 
 Remove it afterwards with `adb reverse --remove tcp:3000`.
 
-The phone's end is not private. Every app on the phone can open that port, and on the phone this was tested with (Android 16) so can anyone on the same Wi-Fi. If the page holds anything private, put a secret in the link's `#fragment` and ask for it on the server, as `telemetry.py phone` does.
+The phone's end is not private. Every app on the phone can open that port, and on the phone this was tested with (Android 16) so can anyone on the same Wi-Fi. If the page holds anything private:
+
+- Make a secret each time the server starts, and refuse everyone who cannot prove they have it.
+- Never have the page send the secret. An open page keeps asking after the phone disconnects, and by then another app may have the port. Send a one-time challenge and check the page's HMAC of it.
+- Check that `adb reverse` worked before you send the secret. It fails when another app holds the port.
+- Put the secret in the link's `#fragment`, and have the page remove it from the address.
+- Open `http://<random>.localhost:<port>`, with a new name each time. An app that once held the port can leave a script in Chrome under plain `localhost`.
+
+[`lab.py`](../lab.py), [`proof.js`](../proof.js) and `open_pad` in [`macropad.py`](../macropad.py) do this for every page here.
+
+One limitation is left. If the phone disconnects between the tunnel check and Chrome loading the page, an app that takes the port at that moment can read the secret in that link. Restart the server to make it useless.
 
 ## Look, then touch
 

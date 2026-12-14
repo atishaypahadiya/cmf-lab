@@ -15,6 +15,7 @@ from aiohttp import ClientError, ClientSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import lab
 from phone import Phone, PhoneError
 
 PORT = 9333
@@ -25,7 +26,7 @@ def ours(tabs, page):
     port, _, path = page.partition("/")
     for tab in tabs:
         at = urlsplit(tab.get("url", ""))
-        if tab.get("type") == "page" and at.netloc == f"localhost:{port}" and at.path == f"/{path}":
+        if tab.get("type") == "page" and lab.own_address(at.netloc, port) and at.path == f"/{path}":
             return tab
     raise PhoneError(f"Chrome on the phone has no tab open at localhost:{page}")
 

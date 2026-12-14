@@ -68,7 +68,7 @@ python3 cmf_keeper.py status
 
 ## Also here
 
-- `macropad.py` turns the phone into a macro pad for the Mac.
+- `macropad.py` turns the phone into a macro pad for the Mac. The keeper serves it, and `python3 macropad.py phone` opens it.
 - `otp_watcher.py` copies login codes to the clipboard, and never saves or prints them.
 - `sonar.py` reads hand gestures with a tone too high to hear.
 - `minesweeper_bot.py` and `dino_bot.py` play games, tuned to a 1080×2400 screen.

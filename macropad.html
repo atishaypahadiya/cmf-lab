@@ -20,11 +20,18 @@
 </style>
 <header><span id="cpu">CPU</span><span id="ram">RAM</span><span id="battery">Battery</span></header>
 <main><!--buttons--></main>
+<!--proof.js-->
 <script>
-  // Read on every request, because macropad.py reopens this tab with a new token after a restart.
-  const ask = (method, path) => fetch(path, {
-    method, headers: { 'X-Pad-Token': location.hash.slice(1) }, signal: AbortSignal.timeout(5000),
-  }).then(reply => { if (!reply.ok) throw new Error(reply.status); return reply; });
+  async function send(method, path, headers) {
+    const reply = await fetch(path, { method, headers, signal: AbortSignal.timeout(5000) });
+    if (!reply.ok) throw Object.assign(new Error(reply.status), { refused: reply.status === 403 });
+    return reply;
+  }
+
+  async function ask(method, path) {
+    const challenge = await (await send('GET', '/challenge')).text();
+    return send(method, path, { 'X-Pad-Challenge': challenge, 'X-Pad-Proof': await prove(`${challenge} ${method} ${path}`) });
+  }
 
   const show = (id, text) => { document.getElementById(id).textContent = text; };
 
@@ -35,8 +42,8 @@
         show('cpu', `CPU ${cpu}%`);
         show('ram', `RAM ${ram}%`);
         show('battery', battery === null ? 'No battery' : `Battery ${battery}%`);
-      } catch {
-        show('cpu', ''); show('ram', 'Mac not connected'); show('battery', '');
+      } catch ({ refused }) {
+        show('cpu', ''); show('ram', refused ? 'Run macropad.py phone on the Mac' : 'Mac not connected'); show('battery', '');
       }
     }
     setTimeout(refresh, 2000);

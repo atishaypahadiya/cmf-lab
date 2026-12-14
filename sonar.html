@@ -37,6 +37,7 @@
   <button id="black">Blackout</button>
 </footer>
 <div id="blackout" hidden></div>
+<!--proof.js-->
 <script>
   const RATE = 48000, SIZE = 4096, HALF = 34, RAMP = 0.05, LOUDNESS = 0.5;
   const $ = id => document.getElementById(id);
@@ -152,14 +153,15 @@
   }
 
   function connect() {
-    socket = new WebSocket(`ws://${location.host}/ws`, ['sonar', location.hash.slice(1)]);
-    socket.onmessage = ({ data }) => {
+    socket = new WebSocket(`ws://${location.host}/ws`);
+    socket.onmessage = async ({ data, target }) => {
+      const message = JSON.parse(data);
+      if (message.type === 'challenge') return target.send(await prove(message.challenge));
       // The Mac starts every connection on Low, so a choice made earlier has to be sent again.
       if (!connected) {
         connected = true;
         if (level !== 'low') send({ type: 'sensitivity', level });
       }
-      const message = JSON.parse(data);
       if (message.type === 'state') {
         armed = message.armed;
         $('arm').textContent = armed ? 'Back to dry run' : 'Arm';

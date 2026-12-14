@@ -7,7 +7,6 @@ The phone plays the tone, listens for its echo and sends only the narrow band ar
 import argparse
 import asyncio
 import contextlib
-import hmac
 import json
 import re
 import secrets
@@ -22,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from aiohttp import WSMsgType, web
 
+import lab
 import macropad
 from phone import PhoneError
 
@@ -358,8 +358,7 @@ def report(reply):
 
 
 def make_app(token, actions=ACTIONS, record=None):
-    page = PAGE.read_text()
-    origins = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
+    page = lab.page(PAGE)
     current = None
 
     async def index(_):
@@ -373,13 +372,13 @@ def make_app(token, actions=ACTIONS, record=None):
 
     async def connect(request):
         nonlocal current
-        # Browsers cannot set headers on a socket, so the token travels as its second protocol name.
-        offered = [part.strip() for part in request.headers.get("Sec-WebSocket-Protocol", "").split(",")]
-        given = offered[1] if len(offered) == 2 and offered[0] == "sonar" else ""
-        if request.headers.get("Origin") not in origins or not hmac.compare_digest(given.encode(), token.encode()):
+        scheme, _, page_host = request.headers.get("Origin", "").partition("://")
+        if scheme != "http" or not lab.own_address(page_host, PORT):
             raise web.HTTPForbidden()
-        socket = web.WebSocketResponse(protocols=("sonar",), heartbeat=10, max_msg_size=4096)
+        socket = web.WebSocketResponse(heartbeat=10, max_msg_size=4096)
         await socket.prepare(request)
+        if not await lab.admits(socket, token):
+            return socket
         if current is not None and not current.closed:
             await current.close()
         current = socket
@@ -418,7 +417,7 @@ def main():
     token = secrets.token_urlsafe(16)
 
     def opened(phone):
-        macropad.open_pad(phone, f"http://localhost:{PORT}/#{token}", tab="cmf-sonar")
+        macropad.open_pad(phone, PORT, token, tab="cmf-sonar")
         print("Sonar is open on the phone. Tap Calibrate there. Ctrl-C stops it.", flush=True)
 
     stop = threading.Event()

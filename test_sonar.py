@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import unittest
 
@@ -6,6 +7,7 @@ import numpy as np
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 
+import lab
 import sonar
 
 FPS = 60
@@ -266,6 +268,13 @@ class Choosing(unittest.TestCase):
 
 
 class Serving(unittest.TestCase):
+    @contextlib.asynccontextmanager
+    async def page(self, client, headers, secret="secret-token"):
+        async with client.ws_connect("/ws", headers=headers) as socket:
+            challenge = (await socket.receive_json())["challenge"]
+            await socket.send_str(lab.proof(secret, challenge))
+            yield socket
+
     def run_client(self, check):
         async def main():
             app = sonar.make_app("secret-token", sonar.ACTIONS)
@@ -284,22 +293,39 @@ class Serving(unittest.TestCase):
 
     def test_socket_needs_the_token_and_the_right_page(self):
         async def check(client, origin):
-            for protocols, headers in ((("sonar", "wrong"), origin), (("sonar",), origin), ((), origin),
-                                       (("sonar", "secret-token"), {"Origin": "https://evil.example"}),
-                                       (("sonar", "secret-token"), {})):
-                with self.subTest((protocols, headers)), self.assertRaises(WSServerHandshakeError) as caught:
-                    await client.ws_connect("/ws", protocols=protocols, headers=headers)
+            for headers in ({"Origin": "https://evil.example"}, {}):
+                with self.subTest(headers), self.assertRaises(WSServerHandshakeError) as caught:
+                    await client.ws_connect("/ws", headers=headers)
                 self.assertEqual(caught.exception.status, 403)
+            async with self.page(client, origin, secret="wrong") as socket:
+                await socket.receive()
+                self.assertEqual(socket.close_code, lab.REFUSED)
+        self.run_client(check)
+
+    def test_a_stranger_does_not_disconnect_the_page(self):
+        async def check(client, origin):
+            async with self.page(client, origin) as socket:
+                await socket.receive_json()
+                async with self.page(client, origin, secret="wrong") as stranger:
+                    await stranger.receive()
+                await socket.send_str(json.dumps({"type": "arm", "on": True}))
+                self.assertTrue((await socket.receive_json())["armed"])
+        self.run_client(check)
+
+    def test_a_fresh_address_is_the_right_page_too(self):
+        async def check(client, _):
+            origin = {"Origin": f"http://{lab.fresh_address(sonar.PORT)}"}
+            async with self.page(client, origin) as socket:
+                self.assertFalse((await socket.receive_json())["armed"])
         self.run_client(check)
 
     def test_reconnecting_goes_back_to_dry_run(self):
         async def check(client, origin):
-            options = {"protocols": ("sonar", "secret-token"), "headers": origin}
-            async with client.ws_connect("/ws", **options) as socket:
+            async with self.page(client, origin) as socket:
                 self.assertFalse((await socket.receive_json())["armed"])
                 await socket.send_str(json.dumps({"type": "arm", "on": True}))
                 self.assertTrue((await socket.receive_json())["armed"])
-            async with client.ws_connect("/ws", **options) as socket:
+            async with self.page(client, origin) as socket:
                 self.assertFalse((await socket.receive_json())["armed"])
         self.run_client(check)
 

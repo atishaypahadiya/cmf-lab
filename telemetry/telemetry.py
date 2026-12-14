@@ -8,7 +8,6 @@ Run `install` once, then `serve` and open http://localhost:8789 here.
 import argparse
 import asyncio
 import contextlib
-import hmac
 import json
 import os
 import secrets
@@ -115,17 +114,7 @@ def came_through_adb(request):
 def show_on_phone(secret):
     # Loaded here because `pull`, which the keeper runs, needs none of what the pad loads.
     from macropad import connect_phone, open_pad
-    # This fails if another app holds the port, which would otherwise be handed the secret.
-    phone = connect_phone(PORT)
-    # Android hands the link to Chrome alone, and Chrome never sends the part after # to anyone.
-    open_pad(phone, f"http://localhost:{PORT}/phone#{secret}", tab="cmf-telemetry")
-
-
-def knows(request, secret):
-    # Browsers cannot set headers on a socket, so the secret travels as its second protocol name.
-    offered = [part.strip() for part in request.headers.get("Sec-WebSocket-Protocol", "").split(",")]
-    given = offered[1] if len(offered) == 2 and offered[0] == "satellites" else ""
-    return hmac.compare_digest(given.encode(errors="surrogateescape"), secret.encode())
+    open_pad(connect_phone(PORT), PORT, secret, path="/phone", tab="cmf-telemetry")
 
 
 def run_adb(*args):
@@ -240,10 +229,9 @@ class Hub:
 async def own_page_only(request, handler):
     """Refuse other web pages. Tools such as curl send none of these headers and are let through."""
     port = request.transport.get_extra_info("sockname")[1]
-    hosts = {f"localhost:{port}", f"127.0.0.1:{port}"}
     origin = request.headers.get("Origin")
     followed_link = request.path in ("/", "/phone") and request.headers.get("Sec-Fetch-Dest") == "document"
-    if (request.host not in hosts or origin and origin.removeprefix("http://") not in hosts
+    if (not lab.own_address(request.host, port) or origin and not lab.own_address(origin.removeprefix("http://"), port)
             or request.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin") and not followed_link):
         raise web.HTTPForbidden()
     return await handler(request)
@@ -267,7 +255,7 @@ def make_app(hub, from_phone=came_through_adb, show=show_on_phone):
         return web.FileResponse(HERE / "dashboard.html", headers={"Cache-Control": "no-store"})
 
     async def phone_page(request):
-        return web.FileResponse(HERE / "phone.html", headers={"Cache-Control": "no-store"})
+        return web.Response(text=lab.page(HERE / "phone.html"), content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def open_on_phone(request):
         try:
@@ -296,12 +284,12 @@ def make_app(hub, from_phone=came_through_adb, show=show_on_phone):
         return web.json_response(message)
 
     async def stream(request):
+        socket = web.WebSocketResponse(heartbeat=10)
+        await socket.prepare(request)
         # Any app on the phone can ask, and so can anyone on its Wi-Fi, because adb opens the port to both.
         # Where satellites stand at a known time says where the phone is.
-        if request["phone"] and not knows(request, secret):
-            raise web.HTTPForbidden()
-        socket = web.WebSocketResponse(protocols=("satellites",), heartbeat=10)
-        await socket.prepare(request)
+        if request["phone"] and not await lab.admits(socket, secret):
+            return socket
 
         async def forward(queue):
             with contextlib.suppress(ConnectionError):

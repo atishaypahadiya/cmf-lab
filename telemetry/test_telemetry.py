@@ -10,9 +10,10 @@ import unittest.mock
 from pathlib import Path
 
 import psutil
-from aiohttp import WSMsgType, WSServerHandshakeError, web
+from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
+import lab
 import telemetry
 from phone import PhoneError
 from test_core import packet
@@ -86,6 +87,13 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post("/open")).status, 200)
         self.from_phone = was
         return self.shown[-1]
+
+    @contextlib.asynccontextmanager
+    async def phone_page(self, secret):
+        async with self.client.ws_connect("/stream") as socket:
+            challenge = (await socket.receive_json())["challenge"]
+            await socket.send_str(lab.proof(secret, challenge))
+            yield socket
 
     async def until(self, condition):
         async with asyncio.timeout(2):
@@ -162,7 +170,7 @@ class TwoScreens(ServerCase):
         async with self.client.ws_connect("/stream") as mac:
             secret = await self.secret()
             self.from_phone = True
-            async with self.client.ws_connect("/stream", protocols=("satellites", secret)) as phone:
+            async with self.phone_page(secret) as phone:
                 await self.packets(mac)
                 await self.packets(phone)
             await asyncio.sleep(3 * self.hub.linger)
@@ -209,11 +217,21 @@ class PhonePage(ServerCase):
 
     async def test_other_apps_on_the_phone_hear_nothing(self):
         secret = await self.secret()
-        for offered in ((), ("satellites",), ("satellites", ""), ("satellites", "guess"), ("satellites", "pässword"),
-                        (secret,), ("sonar", secret), ("satellites", secret, "more")):
-            with self.subTest(offered=len(offered)), self.assertRaises(WSServerHandshakeError) as refused:
-                await self.client.ws_connect("/stream", headers={"Sec-WebSocket-Protocol": ", ".join(offered)})
-            self.assertEqual(refused.exception.status, 403)
+        overheard = lab.proof(secret, "an earlier challenge")
+        for answer in ("", "guess", "pässword", secret, overheard):
+            with self.subTest(answer=len(answer)):
+                async with self.client.ws_connect("/stream") as socket:
+                    self.assertEqual((await socket.receive_json())["type"], "challenge")
+                    await socket.send_str(answer)
+                    self.assertEqual((await socket.receive()).type, WSMsgType.CLOSE)
+                    self.assertEqual(socket.close_code, lab.REFUSED)
+        self.assertEqual(self.phone.opened, 0)
+
+    async def test_an_app_that_never_answers_is_let_go(self):
+        with unittest.mock.patch.object(lab, "ANSWER_SECONDS", 0.05):
+            async with self.client.ws_connect("/stream") as socket, asyncio.timeout(2):
+                await socket.receive_json()
+                self.assertEqual((await socket.receive()).type, WSMsgType.CLOSE)
         self.assertEqual(self.phone.opened, 0)
 
     async def test_each_run_has_its_own_secret(self):
@@ -236,9 +254,8 @@ class PhonePage(ServerCase):
         self.assertEqual((refused.status, self.shown), (403, []))
 
     async def test_its_stream_has_the_satellites_but_no_position_or_network(self):
-        async with self.client.ws_connect("/stream", protocols=("satellites", await self.secret())) as socket:
+        async with self.phone_page(await self.secret()) as socket:
             sent = (await self.packets(socket))[0]
-            self.assertEqual(socket.protocol, "satellites")
         self.assertEqual(set(sent), {"type", "satellites", "accuracy_m"})
         self.assertEqual(sent["accuracy_m"], 4.04)
         self.assertEqual(sent["satellites"][0]["svid"], 12)
@@ -270,7 +287,7 @@ class SecretLink(unittest.TestCase):
     def test_the_tunnel_is_there_before_the_secret_is_sent(self):
         self.show()
         self.assertEqual(self.ran[0], "-s fake reverse tcp:8789 tcp:8789")
-        self.assertIn("http://localhost:8789/phone#s3cret", self.ran[1])
+        self.assertRegex(self.ran[1], r"http://[0-9a-f]{16}\.localhost:8789/phone#s3cret")
 
     def test_the_secret_stays_here_when_another_app_holds_the_port(self):
         with self.assertRaisesRegex(PhoneError, "Address already in use"):
@@ -398,6 +415,12 @@ class Strangers(ServerCase):
     async def test_its_own_page_is_allowed(self):
         own = f"http://127.0.0.1:{self.client.port}"
         async with self.client.ws_connect("/stream", headers={"Origin": own, "Sec-Fetch-Site": "same-origin"}) as socket:
+            self.assertEqual((await self.packets(socket))[0]["type"], "packet")
+
+    async def test_its_own_page_is_allowed_at_a_fresh_address(self):
+        host = lab.fresh_address(self.client.port)
+        self.assertEqual((await self.client.get("/phone", headers={"Host": host})).status, 200)
+        async with self.client.ws_connect("/stream", headers={"Host": host, "Origin": f"http://{host}"}) as socket:
             self.assertEqual((await self.packets(socket))[0]["type"], "packet")
 
 

@@ -34,6 +34,7 @@
   <div id="beat"><span>RX</span><div id="wire"><i></i></div><span>MAC</span></div>
 </footer>
 
+<!--proof.js-->
 <script>
   const $ = id => document.getElementById(id);
   const field = $('field'), pen = field.getContext('2d', { alpha: false });
@@ -222,12 +223,14 @@
   function connect() {
     clearTimeout(retry);
     if (socket || document.hidden) return;
-    // The Mac puts a secret in the link when it opens this page, so no other app here can listen in.
-    const secret = location.hash.slice(1);
-    const mine = socket = new WebSocket(`ws://${location.host}/stream`, secret ? ['satellites', secret] : []);
+    const mine = socket = new WebSocket(`ws://${location.host}/stream`);
     let answered = false;
-    mine.onopen = () => { answered = true; };
-    mine.onmessage = event => show(JSON.parse(event.data));
+    mine.onmessage = async event => {
+      const message = JSON.parse(event.data);
+      if (message.type === 'challenge') return mine.send(await prove(message.challenge));
+      answered = true;
+      show(message);
+    };
     mine.onclose = () => {
       if (socket !== mine) return;
       socket = null;
@@ -256,14 +259,6 @@
     } catch {}
   });
   document.addEventListener('fullscreenchange', () => { note(); measure(); });
-
-  // Opening a new link in this tab only changes the part after #, which does not load the page again.
-  addEventListener('hashchange', () => {
-    const old = socket;
-    socket = null;
-    old?.close();
-    connect();
-  });
 
   measure();
   stayAwake();
