@@ -2,7 +2,21 @@
 
 ![Agent Control, CmfTelemetry, VoiceTracer and CmfMag](docs/assets/hero-showcase.png)
 
-An unrooted Android phone and a Mac, turned into a local-first lab: satellites, magnets, voice, and a real device that a coding agent can drive. Built on a Nothing CMF Phone 1 for any phone with Android 11 or newer.
+**Give your agent a phone.** It installs the app it just built, taps through it like a user, and checks the UI on real hardware, while you keep working.
+
+![An agent installs an app, taps through it and checks a page on the phone](docs/assets/demo-agent-control.gif)
+
+Connect it to Claude Code with one command:
+
+```sh
+claude mcp add cmf-phone -- python3 "$PWD/mcp_server.py"
+```
+
+The agent can read the screen, tap, and open pages served from your Mac on the phone. Before every tap it checks which app is in front, and it keeps its hands off the banking and messaging apps on your blocklist. Start with [Setup](#setup), then see [Agent autonomy](docs/agent-autonomy.md) for the workflow and a `CLAUDE.md` to copy.
+
+## The app library
+
+The bigger idea is a liquid OS: a library of small apps in one repo, each built for a single job, that an agent can build, load and swap on demand. These are the first ones. Together they turn a phone and a Mac into a local-first lab for satellites, magnets and voice.
 
 | Module | What it does | Phone hardware | Start |
 |---|---|---|---|
@@ -11,13 +25,7 @@ An unrooted Android phone and a Mac, turned into a local-first lab: satellites, 
 | [VoiceTracer](#voicetracer) | Offline voice journal, filed as Markdown | Microphone, GNSS | `python3 voice-journal/build_app.py` |
 | [CmfMag](#cmfmag) | Maps magnetic fields in 3D | Magnetometer, gyroscope, accelerometer | `python3 mag-scan/mag_scan.py` |
 
-The pictures show the real apps and pages with made-up data. `scripts/render_demos.py` makes them.
-
-## Agent control
-
-![An agent installs an app, taps through it and checks a page on the phone](docs/assets/demo-agent-control.gif)
-
-An agent installs, taps, reads the screen and checks a live page on real hardware. [Agent autonomy](docs/agent-autonomy.md) has the workflow and a `CLAUDE.md` to copy.
+The pictures show the real apps and pages with made-up data. `scripts/render_demos.py` makes them. Everything here was built on a Nothing CMF Phone 1, for any phone with Android 11 or newer.
 
 ## CmfTelemetry
 
